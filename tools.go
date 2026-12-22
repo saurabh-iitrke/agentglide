@@ -1,0 +1,251 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+)
+
+// Tool is one coding agent. All that modelbaton knows about a tool is listed
+// here; its session reader is in transcript.go and its limits reader in
+// limits.go.
+type Tool struct {
+	ID, Name string
+	Names    []string // what people may type for it
+	Colour   string   // SGR code, and the same colour for Codex's status line
+	Hex      string
+	Bin      string
+	Also     []string // where its command may be when it is not on the PATH
+	Install  string   // the maker's own install command
+	Login    []string // the tool's own command to sign in, and the one to see
+	Check    []string // whether you are, unless SignedIn is set
+	QuitKeys bool     // closes properly on ctrl+c, not on a signal
+
+	Parse  func(s *Session, r io.Reader, when period) error
+	Limits func(ctx context.Context, t *Tool) (Usage, error)
+	// SignedIn answers for a tool whose own command for it is not enough.
+	SignedIn func(ctx context.Context, t *Tool) (yes, known bool)
+	Flags    func(self, run string) []string  // for one run; no settings file is changed
+	Open     func(prompt string) []string     // arguments for a new session
+	Resume   func(id, prompt string) []string // arguments for an earlier one
+	Latest   func(cwd string) []SessionRef    // the last few sessions in a folder, newest first
+}
+
+var tools = []*Tool{claude, antigravity, codex}
+
+func toolByName(name string) *Tool {
+	for _, t := range tools {
+		if slices.Contains(t.Names, name) {
+			return t
+		}
+	}
+	return nil
+}
+
+// path is where the tool's command is, or "" when it is not installed.
+func (t *Tool) path() string {
+	if p, err := exec.LookPath(t.Bin); err == nil {
+		return p
+	}
+	for _, p := range t.Also {
+		if strings.HasPrefix(p, "~/") {
+			p = filepath.Join(userHome(), p[2:])
+		}
+		if p, err := exec.LookPath(p); err == nil {
+			return p
+		}
+	}
+	return ""
+}
+
+func (t *Tool) dot() string { return paint(t.Colour, "●") }
+
+type object = map[string]any
+
+func encode(v any) string { b, _ := json.Marshal(v); return string(b) }
+
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// callback is a hook or status line entry that runs modelbaton itself.
+func callback(self, verb, tool, run string) object {
+	return object{"type": "command", "command": strings.Join([]string{shellQuote(self), verb, tool, shellQuote(run)}, " ")}
+}
+
+func maybe(args []string, prompt string) []string {
+	if prompt == "" {
+		return args
+	}
+	return append(args, prompt)
+}
+
+func claudeConfig() string {
+	if d := os.Getenv("CLAUDE_CONFIG_DIR"); d != "" {
+		return d
+	}
+	return filepath.Join(userHome(), ".claude")
+}
+
+func agyConfig() string { return filepath.Join(userHome(), ".gemini", "antigravity-cli") }
+
+func codexConfig() string {
+	if d := os.Getenv("CODEX_HOME"); d != "" {
+		return d
+	}
+	return filepath.Join(userHome(), ".codex")
+}
+
+var notAlnum = regexp.MustCompile(`[^A-Za-z0-9]`)
+
+var claude = &Tool{
+	ID: "claude", Name: "Claude Code", Names: []string{"claude", "cc", "claude-code"},
+	Colour: "38;5;173", Hex: "#d7875f",
+	Bin: "claude", Also: []string{"~/.local/bin/claude", "~/.claude/local/claude"},
+	Install: "curl -fsSL https://claude.ai/install.sh | bash",
+	Check:   []string{"auth", "status"}, Login: []string{"auth", "login"},
+	Parse: parseClaude, Limits: claudeLimits,
+	Flags: func(self, run string) []string {
+		status := callback(self, "_status", "claude", run)
+		status["refreshInterval"] = 30
+		hook := []object{callback(self, "_hook", "claude", run)}
+		return []string{"--settings", encode(object{"statusLine": status, "hooks": object{
+			"SessionStart": []object{{"hooks": hook}},
+			"StopFailure":  []object{{"matcher": "rate_limit", "hooks": hook}},
+		}})}
+	},
+	Open:   func(prompt string) []string { return maybe(nil, prompt) },
+	Resume: func(id, prompt string) []string { return maybe([]string{"--resume", id}, prompt) },
+	Latest: func(cwd string) (out []SessionRef) {
+		files, _ := filepath.Glob(filepath.Join(claudeConfig(), "projects", notAlnum.ReplaceAllString(cwd, "-"), "*.jsonl"))
+		at := map[string]time.Time{}
+		for _, f := range files {
+			if st, err := os.Stat(f); err == nil {
+				at[f] = st.ModTime()
+			}
+		}
+		slices.SortFunc(files, func(a, b string) int { return at[b].Compare(at[a]) })
+		for _, f := range files[:min(len(files), fewSessions)] {
+			out = append(out, SessionRef{strings.TrimSuffix(filepath.Base(f), ".jsonl"), f})
+		}
+		return out
+	},
+}
+
+const fewSessions = 5 // the newest can be one in which nothing was said
+
+var antigravity = &Tool{
+	ID: "agy", Name: "Antigravity", Names: []string{"agy", "antigravity"},
+	Colour: "38;5;33", Hex: "#0087ff",
+	Bin: "agy", Also: []string{"~/.local/bin/agy"},
+	Install: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+	Check:   []string{"login", "--status"}, Login: []string{"login"},
+	Parse: parseAntigravity, Limits: agyLimits,
+	Flags: func(self, run string) []string {
+		status := callback(self, "_status", "agy", run)
+		// Keep Antigravity's own line unless the user replaced it.
+		status["stack_with_default"] = true
+		var own struct {
+			StatusLine struct {
+				Command string `json:"command"`
+				Stack   bool   `json:"stack_with_default"`
+			} `json:"statusLine"`
+		}
+		if readJSON(filepath.Join(agyConfig(), "settings.json"), &own) && own.StatusLine.Command != "" {
+			status["stack_with_default"] = own.StatusLine.Stack
+		}
+		// With the shared server, work could go on after the window is closed,
+		// while the next tool is editing the same files.
+		return []string{"--no-server", "--settings", encode(object{"statusLine": status})}
+	},
+	Open: antigravityOpen,
+	Resume: func(id, prompt string) []string {
+		return append([]string{"--conversation", id}, antigravityOpen(prompt)...)
+	},
+	Latest: func(cwd string) []SessionRef {
+		var by map[string]string
+		if !readJSON(filepath.Join(agyConfig(), "cache", "last_conversations.json"), &by) || by[cwd] == "" {
+			return nil
+		}
+		id := by[cwd]
+		return []SessionRef{{id, filepath.Join(agyConfig(), "brain", id, ".system_generated", "logs", "transcript.jsonl")}}
+	},
+}
+
+func antigravityOpen(prompt string) []string {
+	if prompt == "" {
+		return nil
+	}
+	return []string{"--prompt-interactive", prompt}
+}
+
+var codex = &Tool{
+	ID: "codex", Name: "Codex", Names: []string{"codex", "chatgpt"},
+	Colour: "38;5;36", Hex: "#00af87",
+	// The ChatGPT app for Mac comes with the same command.
+	Bin: "codex", Also: []string{"/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
+		"/Applications/Codex.app/Contents/Resources/codex"},
+	Install: "npm install -g @openai/codex",
+	Login:   []string{"login"}, QuitKeys: true,
+	Parse: parseCodex, Limits: codexLimits, SignedIn: codexSignedIn,
+	Flags: func(self, run string) []string {
+		// Codex starts the status line's server with few of its own variables.
+		var env []string
+		for _, name := range []string{"CODEX_HOME", strings.ToUpper(app) + "_HOME", strings.ToUpper(app) + "_KEY"} {
+			if v := os.Getenv(name); v != "" {
+				env = append(env, name+"="+encode(v))
+			}
+		}
+		return []string{
+			// The shared background server would keep working after the window
+			// is closed, while the next tool is editing the same files.
+			"--no-daemon",
+			"-c", "mcp_servers." + app + "={command=" + encode(self) + ",args=" + encode([]string{"_codex", run}) +
+				",env={" + strings.Join(env, ",") + "}}",
+			"-c", "tui.status_line_provider={server=" + encode(app) + ",tool=" + encode(codexTool) + "}",
+		}
+	},
+	Open:   func(prompt string) []string { return maybe(nil, prompt) },
+	Resume: func(id, prompt string) []string { return maybe([]string{"resume", id}, prompt) },
+	Latest: codexLatest,
+}
+
+// codexLatest looks through the newest sessions for those of the terminal
+// version in a folder.
+func codexLatest(cwd string) (out []SessionRef) {
+	files, _ := filepath.Glob(filepath.Join(codexConfig(), "sessions", "*", "*", "*", "rollout-*.jsonl"))
+	slices.SortFunc(files, func(a, b string) int { return strings.Compare(b, a) }) // names start with the date
+	for _, f := range files[:min(len(files), 200)] {
+		var first struct {
+			Payload struct {
+				ID, Cwd string
+				Source  any
+			}
+		}
+		if json.Unmarshal(firstLine(f), &first) == nil && first.Payload.Cwd == cwd && first.Payload.Source == "cli" {
+			if out = append(out, SessionRef{first.Payload.ID, f}); len(out) == fewSessions {
+				break
+			}
+		}
+	}
+	return out
+}
+
+func firstLine(path string) (line []byte) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	eachLine(io.LimitReader(f, 1<<20), func(b []byte) {
+		if line == nil {
+			line = slices.Clone(b)
+		}
+	})
+	return line
+}
