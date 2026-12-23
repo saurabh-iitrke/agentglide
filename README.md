@@ -1,7 +1,8 @@
 # modelbaton
 
-One terminal tab for Claude Code, Antigravity and Codex. When one reaches its
-usage limit, the next one carries on from where it stopped.
+Hit your Claude Code usage limit? Carry on in Codex or Antigravity, in the same
+terminal tab. The next tool knows what you asked for and what is done, so you
+don't explain it again. It works between any two of the three.
 
 In a relay race, a runner hands over the baton and the next one runs on from
 that spot. Here the baton is your work.
@@ -23,7 +24,18 @@ an extension, so it works in any terminal: Terminal, Ghostty, iTerm2, VS Code.
 
 ## Install
 
+Try it:
+
+    npx modelbaton
+
+Keep it as a command:
+
     npm install -g modelbaton
+
+If your shell then says `command not found`, npm's folder is not on your `PATH`.
+Add the `bin` folder inside the one that `npm prefix -g` prints, or stay with
+`npx modelbaton`. npx keeps the version it got first: `npx modelbaton@latest`
+gets the newest one.
 
 With Python: `uv tool install modelbaton` or `pipx install modelbaton`. With
 neither, this puts the program in `~/.local/bin`, here for a Mac with an Apple
@@ -89,8 +101,9 @@ so, and the menu can send it again.
 - With an API key instead of a plan, a tool has no limits to show.
 - `ctrl+z` does nothing: there is no shell behind the tool to bring it back.
 - The tools can change their session files with any update. Tested on macOS with
-  Claude Code 2.1.356, Antigravity 1.6.2 and Codex 0.179.0. It builds for Linux,
-  but has not been tried there. There is no Windows version.
+  Claude Code 2.1.356, Antigravity 1.6.2 and Codex 0.179.0. On Linux (Debian 13)
+  its tests pass and the three tools open, switch and close, but it has not been
+  used there with signed-in accounts. There is no Windows version.
 
 ## The code
 

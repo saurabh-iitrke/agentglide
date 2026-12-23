@@ -1,8 +1,8 @@
 {
   "name": "modelbaton",
   "version": "0.0.0",
-  "description": "Claude Code, Antigravity and Codex in one terminal tab. When one reaches its usage limit, the next one carries on from where it stopped.",
-  "keywords": ["claude-code", "claude", "codex", "antigravity", "gemini", "ai-agents", "coding-agent", "usage-limit", "handoff", "cli", "terminal"],
+  "description": "Hit your Claude Code usage limit? Carry on in Codex or Antigravity, in the same terminal tab.",
+  "keywords": ["claude-code", "codex", "antigravity", "gemini", "claude", "usage-limit", "rate-limit", "claude-code-usage-limit", "codex-usage-limit", "handoff", "coding-agent", "ai-agents", "cli", "terminal"],
   "homepage": "https://github.com/saurabh-iitrke/modelbaton",
   "repository": { "type": "git", "url": "git+https://github.com/saurabh-iitrke/modelbaton.git" },
   "bugs": "https://github.com/saurabh-iitrke/modelbaton/issues",

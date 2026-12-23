@@ -16,7 +16,9 @@ for target in darwin-arm64 darwin-amd64 linux-arm64 linux-amd64; do
 	os=${target%-*} arch=${target#*-}
 	CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w" -o "dist/$target/modelbaton" .
 	cp LICENSE README.md "dist/$target/"
-	tar -C "dist/$target" -czf "dist/modelbaton-$target.tar.gz" modelbaton LICENSE README.md
+	# Without what macOS notes about files, which tar on Linux warns about.
+	tar -C "dist/$target" --no-xattrs --no-mac-metadata --uid 0 --gid 0 --uname root --gname root \
+		-czf "dist/modelbaton-$target.tar.gz" modelbaton LICENSE README.md
 	cp "dist/$target/modelbaton" "dist/npm/bin/modelbaton-$os-$(echo "$arch" | sed s/amd64/x64/)"
 done
 

@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-const version = "0.2.1"
+const version = "0.2.2"
 
 const usageText = `modelbaton: Claude Code, Antigravity and Codex in one terminal tab
 
