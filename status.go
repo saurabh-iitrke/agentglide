@@ -10,18 +10,19 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 )
 
 // ownStatusLine finds the status line command the user has set for a tool, so
-// modelbaton can add to it instead of hiding it.
-func ownStatusLine(t *Tool, cwd string) string {
+// modelbaton can keep it.
+func ownStatusLine(t *Tool, project string) string {
 	files := []string{filepath.Join(agyConfig(), "settings.json")}
 	if t == claude {
-		files = []string{filepath.Join(cwd, ".claude", "settings.local.json"),
-			filepath.Join(cwd, ".claude", "settings.json"), filepath.Join(claudeConfig(), "settings.json")}
+		files = []string{filepath.Join(claudeConfig(), "settings.json")}
+		if project != "" {
+			files = append([]string{filepath.Join(project, ".claude", "settings.local.json"), filepath.Join(project, ".claude", "settings.json")}, files...)
+		}
 	}
 	for _, f := range files {
 		var s struct {
@@ -40,11 +41,18 @@ func ownStatusLine(t *Tool, cwd string) string {
 type statusInput struct {
 	SessionID  string `json:"session_id"`
 	Transcript string `json:"transcript_path"`
-	Cwd        string `json:"cwd"`
-	State      string `json:"agent_state"`
-	Model      struct {
-		ID string `json:"id"`
+	Workspace  struct {
+		Project string `json:"project_dir"` // where it was opened; the user has trusted that one
+	} `json:"workspace"`
+	State string `json:"agent_state"`
+	Model struct {
+		ID     string `json:"id"`
+		Name   string `json:"display_name"`
+		Effort string `json:"effort"` // Antigravity's
 	} `json:"model"`
+	Effort struct { // Claude Code's
+		Level string `json:"level"`
+	} `json:"effort"`
 	RateLimits map[string]struct {
 		Used     float64 `json:"used_percentage"`
 		ResetsAt float64 `json:"resets_at"`
@@ -78,15 +86,14 @@ func (in statusInput) usage(t *Tool) Usage {
 }
 
 // runStatus is the status line command modelbaton gives Claude Code and
-// Antigravity. It records what the tool reports and prints modelbaton's line
-// under the user's.
+// Antigravity. It records what the tool reports and shows the user's own line.
 func runStatus(t *Tool, run string) {
 	raw, _ := io.ReadAll(os.Stdin)
 	var in statusInput
 	if json.Unmarshal(raw, &in) != nil {
 		return
 	}
-	if own := ownStatusLine(t, in.Cwd); own != "" {
+	if own := ownStatusLine(t, in.Workspace.Project); own != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		c := exec.CommandContext(ctx, "sh", "-c", own)
 		c.Stdin = bytes.NewReader(raw)
@@ -99,8 +106,10 @@ func runStatus(t *Tool, run string) {
 		return // this modelbaton has ended
 	}
 	saveSession(run, t, SessionRef{in.SessionID, in.Transcript})
+	effort := in.Effort.Level + in.Model.Effort
+	id, _, _ := strings.Cut(in.Model.ID, "[") // such as "[1m]", for its longer memory
+	noteModel(run, t, inUse{use{strings.TrimSuffix(id, "-"+effort), effort}, in.Model.Name})
 	u := reported(run, t, in.usage(t))
-	fmt.Println(paintAll(statusLine(t, run, u, runWidth(run))))
 	if t == antigravity && (in.State == "idle" || in.State == "error") && in.SessionID != "" {
 		noteRefusal(run, t, in.Transcript, u)
 	}
@@ -134,7 +143,7 @@ func usageIn(run string, t *Tool) Usage {
 	var own Usage
 	u := loadUsage(t)
 	if readJSON(reportedPath(run, t), &own) && own.Active != "" && own.Active != u.Active {
-		u.Active, u.Trail = own.Active, nil // the trail is that of the other models
+		u.Active = own.Active
 	}
 	return u
 }
@@ -244,105 +253,4 @@ func stand(run string, t *Tool, u Usage, now int64) standing {
 		return standing{backState, 0}
 	}
 	return standing{readyState, 0}
-}
-
-func runWidth(run string) int {
-	b, _ := os.ReadFile(filepath.Join(run, "cols"))
-	if n, err := strconv.Atoi(string(b)); err == nil && n > 0 {
-		return n
-	}
-	return 100
-}
-
-// statusLine is what modelbaton shows inside a tool: how much of its limits is
-// used, how the other tools stand, and the key to press. When there is little
-// room, the parts that matter least are left out.
-func statusLine(t *Tool, run string, u Usage, cols int) []span {
-	type part struct {
-		section int
-		drop    int // the highest goes first; 0 always stays
-		spans   []span
-	}
-	now := time.Now().Unix()
-	key, _ := hotkey()
-	parts := []part{{0, 3, []span{{bold, app}}}}
-	hot := false
-	for i, w := range u.of(u.Active, now) {
-		p := part{section: 0, spans: []span{{faint, w.Name + " "}}}
-		if i == 0 {
-			p.spans = append(append(p.spans, gauge(w.Used, 10)...), span{"", " "})
-		} else if w.Used < nearAt {
-			p.drop = 4
-		}
-		p.spans = append(p.spans, span{level(w.Used, ""), fmt.Sprintf("%.0f%%", w.Used)})
-		if i == 0 && w.Used < warnAt {
-			p.spans = append(p.spans, span{faint, " used"})
-		}
-		if w.Used >= warnAt && w.ResetsAt > 0 {
-			hot = true
-			p.spans = append(p.spans, span{level(w.Used, ""), " until " + clock(w.ResetsAt)})
-		} else if left := u.lasts(now); i == 0 && left > 0 {
-			p.spans = append(p.spans, span{faint, ", ~" + roughly(left) + " left"})
-		}
-		parts = append(parts, p)
-	}
-	for i, o := range tools {
-		if o == t || o.path() == "" {
-			continue
-		}
-		name, info := []span{{o.Colour, "● "}, {faint, o.Name}}, span{}
-		ou := usageIn(run, o)
-		switch s := stand(run, o, ou, now); s.state {
-		case spentState:
-			info = span{faint, " used up"}
-			if s.until > 0 {
-				info = span{faint, " back " + clock(s.until)}
-			}
-		case backState:
-			info = span{green, " is back"}
-		default:
-			used, ok := ou.room(now)
-			if !ok {
-				continue
-			}
-			info = span{faint, fmt.Sprintf(" %.0f%% used", used)}
-		}
-		parts = append(parts, part{1, 1 + i%2, append(name, info)})
-	}
-	if _, err := os.Stat(filepath.Join(run, "waiting")); err == nil {
-		parts = append(parts, part{2, 0, []span{{yellow, "handoff not sent yet · " + key.Name}}})
-	} else if hot {
-		parts = append(parts, part{2, 0, []span{{yellow, key.Name + " to hand off"}}})
-	} else {
-		parts = append(parts, part{2, 0, []span{{"", key.Name}, {faint, " switch"}}})
-	}
-	for {
-		var line []span
-		n, worst := 0, 0
-		for i, p := range parts {
-			if i > 0 && p.section != parts[i-1].section {
-				line = append(line, span{faint, "  │  "})
-			} else if i > 0 {
-				line = append(line, span{"", "  "})
-			}
-			line = append(line, p.spans...)
-			if p.drop > parts[worst].drop {
-				worst = i
-			}
-		}
-		for _, s := range line {
-			n += width(s.text)
-		}
-		if n <= cols-4 || parts[worst].drop == 0 {
-			return line
-		}
-		parts = append(parts[:worst], parts[worst+1:]...)
-	}
-}
-
-func roughly(d time.Duration) string {
-	if m := int(d.Minutes()); m < 100 {
-		return fmt.Sprintf("%d min", max(5, m/5*5))
-	}
-	return fmt.Sprintf("%.0f h", d.Hours())
 }

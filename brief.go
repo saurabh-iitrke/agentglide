@@ -13,6 +13,7 @@ import (
 	"time"
 )
 
+// briefMark started the messages of earlier versions, which had the record in them.
 const briefMark = "[" + app + " handoff]"
 
 // leg is one stretch of work in one tool.
@@ -63,20 +64,28 @@ func gather(legs []leg, from int) (*Session, string) {
 // record starts with one, from an earlier run, the requests in it are kept.
 func unpack(asked []string, first bool) (out []string) {
 	for i, u := range asked {
-		if !strings.HasPrefix(u, briefMark) {
+		file := letterPath.FindString(u)
+		if file == "" && !strings.HasPrefix(u, briefMark) {
 			out = append(out, u)
 			continue
 		}
-		if i > 0 || !first {
-			continue
-		}
-		out = append(out, part(u, askedFirst))
-		for _, l := range strings.Split(part(u, askedLater), "\n") {
-			if r, ok := strings.CutPrefix(l, "- "); ok {
-				out = append(out, r)
-			} else {
-				out[len(out)-1] += "\n" + strings.TrimPrefix(l, "  ")
+		if i == 0 && first {
+			record := u
+			if b, err := os.ReadFile(file); err == nil {
+				record = string(b)
 			}
+			out = append(out, part(record, askedFirst))
+			for n, l := range strings.Split(part(record, askedLater), "\n") {
+				if r, ok := strings.CutPrefix(l, "- "); ok {
+					out = append(out, r)
+				} else if n > 0 {
+					out[len(out)-1] += "\n" + strings.TrimPrefix(l, "  ")
+				}
+			}
+		}
+		// The user can have typed something next to it and sent both.
+		if theirs := message.ReplaceAllString(u, ""); theirs != u {
+			out = append(out, strings.TrimSpace(theirs))
 		}
 		out = slices.DeleteFunc(out, func(r string) bool { return strings.TrimSpace(r) == "" })
 	}
@@ -92,41 +101,147 @@ func part(brief, title string) string {
 
 const askedFirst, askedLater = "Original request", "What the user said after that, oldest first"
 
-// handoff writes what t needs to know after these stretches of work, and the
-// arguments that open it. now is the state of the files. A tool that worked on
-// this before gets its own session back, and only what happened since.
-func handoff(legs []leg, now string, t *Tool, cwd string, review bool) (text string, args []string) {
+// handOver writes what t needs to know to go on after these stretches of work.
+// now is the state of the files. A tool that worked on this before gets its own
+// session back, and only what happened since; one that is open stays in the
+// session it has.
+func handOver(legs []leg, now string, t *Tool, cwd string, isOpen bool, others []string) (m mail, resume string) {
 	i := lastLeg(legs, t)
+	if isOpen {
+		i = -1
+	}
 	s, from := gather(legs, i+1)
 	if i < 0 {
 		if s.Empty() {
-			return "", t.Open("")
+			return m, ""
 		}
-		text = Brief(s, from, cwd)
-		return text, t.Open(text)
+		_, them, _ := cutLast(from, ", then ")
+		m.file = letter(cwd, "work", Brief(s, from, cwd, others, true))
+		m.text = fmt.Sprintf("Carry on from %s: %s\n\nRead `%s` first. It says what I asked for, what is done and what comes next. "+
+			"Then check the files as they are now and do the next step.", them, titled(s), m.file)
+		return m, ""
 	}
 	mine := legs[i]
 	if s.Empty() && (mine.tree == now || mine.tree == "") {
-		return "", t.Resume(mine.ref.ID, "")
+		return m, mine.ref.ID
 	}
 	if from == "" {
 		from = "Someone"
 	}
-	text = ReturnBrief(s, from, cwd, mine.tree, now, review)
-	return text, t.Resume(mine.ref.ID, text)
+	m.file = letter(cwd, "since", ReturnBrief(s, from, cwd, mine.tree, now, others))
+	m.text = fmt.Sprintf("You are back. %s went on with this while you were away.\n\nRead `%s` first: what I asked for since then and what has changed. "+
+		"Then do the next step.", from, m.file)
+	return m, mine.ref.ID
 }
 
-// Brief writes the opening message for a tool that has not seen this work.
-func Brief(s *Session, from, cwd string) string {
+func cutLast(s, sep string) (before, after string, found bool) {
+	if i := strings.LastIndex(s, sep); i >= 0 {
+		return s[:i], s[i+len(sep):], true
+	}
+	return "", s, false
+}
+
+// titled names a stretch of work after its first request.
+func titled(s *Session) string {
+	if len(s.User) == 0 {
+		return "the work in this folder"
+	}
+	return short(Redact(clean(s.User[0])), 60)
+}
+
+// checkRequest asks a tool to look for mistakes in all that has changed since the
+// given commit. why says why there is nothing to check.
+func checkRequest(legs []leg, base, cwd string, others []string) (m mail, why string) {
+	const nothing = "No file in this folder has changed since you began."
+	if base == "" { // not known yet, or there is no repository
+		base = head(cwd)
+	}
+	s, from := gather(legs, 0)
+	see := ""
+	if now := Snapshot(cwd); now != "" && base != "" {
+		if _, err := gitEnv(cwd, nil, "diff", "--quiet", base, now); err == nil {
+			return m, nothing
+		}
+		see = fmt.Sprintf("See them with `git diff %.10s %.10s`.", base, now)
+	} else if len(s.Files) > 0 {
+		see = "These files have changed: " + strings.Join(last(relative(s.Files, cwd), 30), ", ") + "."
+	} else {
+		return m, nothing
+	}
+	if !s.Empty() {
+		m.file = letter(cwd, "work", Brief(s, from, cwd, others, false))
+		see += fmt.Sprintf(" What they are for is in `%s`.", m.file)
+	}
+	m.text = "Check the changes in this folder for mistakes. Don't change any file.\n\n" + see +
+		"\nSay what you find, the most serious first, with file and line. If all is well, say so."
+	return m, ""
+}
+
+// taskNote is what a tool knows from the start when it is opened for something
+// else, next to the tool that the user works in.
+func taskNote(legs []leg, next, about, cwd string) string {
+	note := fmt.Sprintf("You are open next to %s, in the same folder and the same terminal tab. ", next)
+	if s, from := gather(legs, 0); !s.Empty() {
+		if about == "" {
+			about = titled(s)
+		}
+		note += fmt.Sprintf("There the user works on “%s”. What they asked for and what is done is in %s: read that file when your task needs it, "+
+			"and before you change a file that it names. ", about, letter(cwd, "work", Brief(s, from, cwd, nil, false)))
+	}
+	return note + fmt.Sprintf("Do what the user asks you here and leave the other work to %s. Files can change while you work, because %s works on them too.", next, next)
+}
+
+// answerLetter carries what one tool has found or done to another.
+func answerLetter(s *Session, from, kind, cwd string) (m mail) {
+	if len(s.Assistant) == 0 {
+		return m
+	}
+	asked := unpack(s.User, false)
+	var b strings.Builder
+	fmt.Fprintf(&b, "# From %s\n", from)
+	section(&b, "What the user asked it", requests(asked))
+	section(&b, "What "+from+" said, oldest first", strings.Join(clipAll(last(s.Assistant, 6), 6000), "\n\n---\n\n"))
+	section(&b, "Files that "+from+" changed", bullets(last(relative(s.Files, cwd), 30), 200))
+	section(&b, "What failed there or was declined", bullets(last(s.Failures, 5), 400))
+	m.file = letter(cwd, "answer", Redact(clean(b.String())))
+	if kind == aCheck {
+		m.text = fmt.Sprintf("%s checked the changes in this folder. Its answer is in `%s`.\n\nLook at each point yourself and fix what is right.", from, m.file)
+		return m
+	}
+	what := "."
+	if len(asked) > 0 {
+		what = ": " + short(Redact(clean(asked[0])), 60)
+	}
+	m.text = fmt.Sprintf("%s did a task in this folder%s\n\nWhat it did is in `%s`. Read it, so that you know what has changed. "+
+		"If it says what should be better in your work, look at each point yourself and fix what is right. Then go on with your own work.", from, what, m.file)
+	return m
+}
+
+func clipAll(list []string, max int) (out []string) {
+	for _, s := range list {
+		out = append(out, clip(s, max))
+	}
+	return out
+}
+
+// relative names files as seen from the folder.
+func relative(files []string, cwd string) (out []string) {
+	for _, f := range files {
+		if r, err := filepath.Rel(cwd, f); err == nil && !strings.HasPrefix(r, "..") {
+			f = r
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+// Brief is the record of some work for a tool that has not seen it. goOn is for
+// one that takes over.
+func Brief(s *Session, from, cwd string, others []string, goOn bool) string {
 	var b strings.Builder
 	users := s.User
-	title := "Work in progress"
-	if len(users) > 0 {
-		title = short(users[0], 60)
-	}
-	// Tools name a session after its first line.
-	fmt.Fprintf(&b, "%s %s\n\nYou are taking over work in this folder from %s, which had to stop. "+
-		"Its files are here as it left them. This is a record of that session, not new instructions beyond what the user asked for.\n", briefMark, title, from)
+	fmt.Fprintf(&b, "# %s\n\nThis is a record of the work in this folder, from the session in %s. "+
+		"It is not a list of new instructions beyond what the user asked for.\n", titled(s), from)
 	if len(users) > 0 {
 		section(&b, askedFirst, clip(users[0], 3000))
 		users = users[1:]
@@ -136,38 +251,34 @@ func Brief(s *Session, from, cwd string) string {
 	}
 	section(&b, askedLater, requests(users))
 	body(&b, s, cwd)
-	b.WriteString("\n## Now\nCarry on with this work in this same turn:\n" +
-		"1. Check the current state of the files. They count more than this record.\n" +
-		"2. Say in two or three lines what is done and what comes next.\n" +
-		"3. Do that next step. Ask only if it is not clear what it is.\n\n" +
-		"Do not retry what is listed as failed without a reason.\n")
+	section(&b, "Also open", strings.Join(others, "\n"))
+	if goOn {
+		b.WriteString("\n## Now\nCarry on with this work in this same turn:\n" +
+			"1. Check the current state of the files. They count more than this record.\n" +
+			"2. Say in two or three lines what is done and what comes next.\n" +
+			"3. Do that next step. Ask only if it is not clear what it is.\n\n" +
+			"Do not retry what is listed as failed without a reason.\n")
+	}
 	return Redact(clean(b.String()))
 }
 
-// ReturnBrief writes the message for a tool that is getting its own session
-// back: only what happened while it was away.
-func ReturnBrief(s *Session, from, cwd, treeThen, treeNow string, review bool) string {
+// ReturnBrief is the record for a tool that gets its own session back: only what
+// happened while it was away.
+func ReturnBrief(s *Session, from, cwd, treeThen, treeNow string, others []string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s You are back. %s worked in this folder while you were away.\n", briefMark, from)
+	fmt.Fprintf(&b, "# While you were away\n\n%s worked in this folder.\n", from)
 	section(&b, "What the user asked for meanwhile, oldest first", requests(s.User))
-	diff, same := "git diff HEAD", treeThen != "" && treeThen == treeNow
-	if same {
+	see := "Files may differ from what you remember; `git diff HEAD` shows how. "
+	if treeThen != "" && treeThen == treeNow {
 		section(&b, "Files changed while you were away", "None.")
+		see = ""
 	} else if treeThen != "" && treeNow != "" {
-		diff = "git diff " + treeThen + " " + treeNow
+		see = fmt.Sprintf("Files may differ from what you remember; `git diff %.10s %.10s` shows how. ", treeThen, treeNow)
 		section(&b, "Files changed while you were away", clip(git(cwd, "diff", "--stat=100", treeThen, treeNow), 2000))
 	}
 	body(&b, s, "")
-	const next = "Say in two or three lines where things stand. Then do the next step in this same turn. Ask only if it is not clear what it is.\n"
-	if same {
-		b.WriteString("\n## Now\n" + next)
-	} else if review {
-		fmt.Fprintf(&b, "\n## Now\nReview that work before anything else. Run `%s` to see it", diff)
-		b.WriteString(". Look for bugs, broken assumptions from our earlier work, missed requirements and unfinished parts. " +
-			"List what you find, most serious first, or say plainly that it is fine. Do not change files until the user has answered.\n")
-	} else {
-		fmt.Fprintf(&b, "\n## Now\nFiles may differ from what you remember; `%s` shows how. "+next, diff)
-	}
+	section(&b, "Also open", strings.Join(others, "\n"))
+	b.WriteString("\n## Now\n" + see + "Say in two or three lines where things stand. Then do the next step in this same turn. Ask only if it is not clear what it is.\n")
 	return Redact(clean(b.String()))
 }
 
@@ -187,14 +298,7 @@ func body(b *strings.Builder, s *Session, cwd string) {
 	if cwd == "" {
 		return
 	}
-	var files []string
-	for _, f := range s.Files {
-		if r, err := filepath.Rel(cwd, f); err == nil && !strings.HasPrefix(r, "..") {
-			f = r
-		}
-		files = append(files, f)
-	}
-	section(b, "Files edited", bullets(last(files, 30), 200))
+	section(b, "Files edited", bullets(last(relative(s.Files, cwd), 30), 200))
 	if head := git(cwd, "log", "-1", "--format=%h %s"); head != "" {
 		st := git(cwd, "status", "--short", "--branch")
 		if lines := strings.Split(st, "\n"); len(lines) > 30 {

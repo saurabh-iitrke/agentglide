@@ -7,380 +7,513 @@ import (
 	"time"
 )
 
-// item is one line of a menu, with details under it.
-type item struct {
-	tool   *Tool
-	label  string
-	badge  span // at the right: whether it can be used now
-	lines  []string
-	off    bool // cannot be chosen
-	spent  bool // can be chosen, but has nothing left
-	review bool // offers to have the work reviewed first
-	pick   func(review bool)
-	text   func(review bool) string // the handoff it would send, if any
+// row is one line of a card that can be chosen.
+type row struct {
+	head, corner string // a line over it, such as "Start something new"
+	gap          bool   // some space over it
+	mark, tone   string // a sign in front of it, in this colour
+	label        string
+	note         string // what it means, or how the tool is doing
+	hot          bool   // the note matters now
+	gauge        []span
+	right        string
+	soft         bool  // the text at the right only explains
+	off          bool  // cannot be chosen
+	ready        bool  // a tool that can be used now
+	tool         *Tool // its model can be changed from here
+	pick         func()
+	text         func() func() string // what the tool would get, to read before it is sent; the second part is slow
 }
 
-// menu is one full-screen card: the start screen, or where to go next.
-type menu struct {
-	head   string
-	reason func() string // the head, where it can still change
-	notes  []string
-	ask    string
-	foot   string
-	make   func() []item
-	items  []item
-	sel    int
-	first  func([]item) int // where the cursor starts
+// card is a small window over the tool: one question, a few answers.
+type card struct {
+	title, corner string
+	sub           []string
+	body          []string // lines instead of answers; plain ones are wrapped
+	long          int      // how many there are then
+	rows          func() []row
+	list          []row
+	sel           int
+	first         func([]row) int // where the cursor starts
+	top, fits     int             // what is shown when there is no room for all of it
+	enter, esc    string          // what these keys do
+	close         func()
+	jump          bool                                          // the menu key goes to the other tool
+	raw           func(b []byte) (used bool)                    // sees what is typed before anything else
+	scale         func() (name string, levels []string, at int) // something to set with ← and →
+	side          func(by int)
 
-	leave string // what esc does
-	esc   func()
-	verb  string // what enter does
-
-	review bool
-	page   string   // "" for the list, or the title of the page over it
-	lines  []string // of that page
-	top    int
-	view   int // how many lines of the page fit
-
-	own    bool // modelbaton opened it, not a key
+	wait   bool // it only says what modelbaton is doing
+	own    bool // modelbaton has opened it, not a key
 	opened time.Time
 	chose  bool      // the user has moved the cursor
 	moved  time.Time // when modelbaton last moved it
 }
 
-// remake reads the limits again. Items keep their places. The cursor goes to the
-// best choice until the user moves it.
-func (m *menu) remake() {
-	old := m.items
-	m.items = m.make()
-	if m.reason != nil {
-		m.head = m.reason()
+// remake makes the answers again from what is known now. They keep their places.
+// The cursor goes to the best one until the user moves it.
+func (c *card) remake() {
+	if c.rows == nil {
+		return
 	}
-	place := func(i item) int {
-		if n := slices.IndexFunc(old, func(o item) bool { return o.label == i.label }); n >= 0 {
-			return n
+	old, had := c.list, len(c.list) > 0
+	c.list = c.rows()
+	at := c.sel
+	if had && c.chose {
+		if i := slices.IndexFunc(c.list, func(r row) bool { return r.label == old[min(c.sel, len(old)-1)].label }); i >= 0 {
+			at = i
 		}
-		return len(old)
+	} else if c.first != nil {
+		at = c.first(c.list)
 	}
-	slices.SortStableFunc(m.items, func(a, b item) int { return place(a) - place(b) })
-	if best := m.first(m.items); !m.chose && best != m.sel {
-		m.sel, m.moved = best, time.Now()
+	for range c.list {
+		if at = min(at, len(c.list)-1); !c.list[at].off {
+			break
+		}
+		at = (at + 1) % len(c.list)
 	}
+	if had && at != c.sel && !c.chose {
+		c.moved = time.Now()
+	}
+	c.sel = at
 }
 
-// firstReady is the first item that can be used now.
-func firstReady(items []item) int {
-	best := -1
-	for i, it := range items {
-		if it.off {
-			continue
-		}
-		if !it.spent {
-			return i
-		}
-		if best < 0 {
-			best = i
-		}
+func (c *card) move(by int) {
+	if len(c.list) == 0 {
+		c.top = max(0, min(c.top+by, c.long-c.fits))
+		return
 	}
-	return max(best, 0)
-}
-
-func (m *menu) move(by int) {
-	m.chose = true
-	for i := m.sel + by; i >= 0 && i < len(m.items); i += by {
-		if !m.items[i].off {
-			m.sel = i
+	c.chose = true
+	for i := c.sel; ; {
+		i = (i + by + len(c.list)) % len(c.list)
+		if !c.list[i].off || i == c.sel {
+			c.sel = i
 			return
 		}
 	}
 }
 
-func (m *menu) open(title string, lines []string) { m.page, m.lines, m.top = title, lines, 0 }
+const cardWidth = 82
 
-// key handles one key. It reports whether to draw the menu again.
-func (m *menu) key(k rune, h *Host) bool {
-	if m.page != "" {
-		switch k {
-		case keyUp, 'k':
-			m.top--
-		case keyDown, 'j':
-			m.top++
-		case ' ':
-			m.top += max(1, m.view-2)
-		case keyEsc, 'q', '?', 'p', keyEnter:
-			m.page = ""
-		}
-		return true
+// draw lays the card out for a terminal of this size. What matters least gives
+// way first when there is little room.
+func (c *card) draw(t theme, cols, rows int) (out []string, w int) {
+	w = min(cardWidth, cols-2)
+	if cols < 44 {
+		w = max(2, cols)
 	}
-	var it *item
-	if m.sel < len(m.items) && !m.items[m.sel].off {
-		it = &m.items[m.sel]
-	}
-	switch {
-	case k == keyEsc || k == 'q':
-		m.esc()
-		return false
-	case k == keyUp || k == 'k':
-		m.move(-1)
-	case k == keyDown || k == 'j' || k == '\t':
-		m.move(1)
-	case k == '?':
-		m.open("Help", helpText())
-	case it == nil:
-	case k == 'r' && it.review:
-		m.review, m.chose = !m.review, true
-	case k == 'p' && it.text != nil:
-		m.chose = true
-		m.open("What "+it.tool.Name+" will get", []string{"Preparing…"})
-		text, review := it.text, m.review && it.review
-		go func() {
-			body := text(review)
-			h.later <- func() {
-				if h.menu == m && m.page != "" {
-					if body == "" {
-						body = "Nothing yet: there is no conversation to hand over."
-					}
-					m.lines = strings.Split(body, "\n")
-					h.draw()
-				}
-			}
-		}()
-	case k == keyEnter:
-		if time.Since(m.moved) < 400*time.Millisecond {
-			return false // aimed at the item that was under the cursor before
-		}
-		it.pick(m.review && it.review)
-		return false
-	}
-	return true
-}
-
-// card lays the menu out for a terminal of this size. Details give way first
-// when there is little room.
-func (m *menu) card(cols, rows int, where string) (out []string) {
-	w := min(cols, 80)
 	for tight := 0; tight < 3; tight++ {
-		out = append(frame(m.body(w-4, rows-5, tight), w, where), m.footer(w, tight)...)
-		if len(out) <= rows {
-			return out
+		if out = c.lines(t, w, rows, tight); len(out) <= rows {
+			break
 		}
 	}
-	return out[:max(rows, 0)]
+	return out[:min(len(out), rows)], w
 }
 
-func (m *menu) body(w, rows, tight int) (out []string) {
-	if m.page != "" {
-		out = append(out, "", paint(bold, m.page), "")
-		var lines []string
-		for _, l := range m.lines {
-			if strings.Contains(l, "\x1b") {
-				lines = append(lines, l) // modelbaton's own, already short
-			} else {
-				lines = append(lines, wrap(l, w)...)
-			}
-		}
-		m.view = max(3, rows-len(out)-1)
-		m.top = max(0, min(m.top, len(lines)-m.view))
-		out = append(out, lines[m.top:min(len(lines), m.top+m.view)]...)
-		if more := len(lines) - m.top - m.view; more > 0 {
-			return append(out, paint(faint, fmt.Sprintf("↓ %d more lines", more)))
-		}
-		return append(out, "")
+func (c *card) lines(t theme, w, rows, tight int) (out []string) {
+	paper, chosen, edge := t.ground(.035), t.ground(.13), t.shade(.36)
+	add := func(ground string, spans ...span) {
+		out = append(out, "\x1b[0"+edge+paper+"m│"+t.write(ground, spans, w-2)+"\x1b[0"+edge+paper+"m│")
 	}
 	gap := func() {
 		if tight == 0 {
-			out = append(out, "")
+			add(paper)
+		}
+	}
+	out = append(out, "\x1b[0"+edge+paper+"m╭"+strings.Repeat("─", w-2)+"╮")
+	title := c.title
+	if strings.HasPrefix(title, "/") || strings.HasPrefix(title, "~") {
+		title = tail(title, w-6)
+	}
+	add(paper, apart(w-6, []span{{"", " "}, {bold, " " + title}}, []span{{faint, tail(c.corner, max(0, w-10-width(title)))}})...)
+	for _, l := range c.sub {
+		for _, l := range wrap(l, w-6) {
+			add(paper, span{faint, "  " + l})
 		}
 	}
 	gap()
-	for _, l := range wrap(m.head, w) {
-		out = append(out, paint(bold, l))
-	}
-	if tight < 2 {
-		for _, n := range m.notes {
-			out = append(out, wrapStyled(n, w)...)
+	if len(c.list) == 0 {
+		var body []string
+		for _, l := range c.body {
+			if strings.ContainsAny(l, "\x1b\x02") {
+				body = append(body, l)
+			} else {
+				body = append(body, wrap(l, w-6)...)
+			}
+		}
+		c.fits, c.long = max(1, rows-len(out)-4), len(body)
+		c.top = max(0, min(c.top, c.long-c.fits))
+		for _, l := range body[c.top:min(c.long, c.top+c.fits)] {
+			if strings.HasPrefix(l, "\x02") { // a line that stands out
+				add(chosen, append([]span{{bold, "▌ "}}, spansOf(l[1:])...)...)
+			} else {
+				add(paper, append([]span{{"", "  "}}, spansOf(l)...)...)
+			}
+		}
+	} else {
+		mark := ""
+		if slices.ContainsFunc(c.list, func(r row) bool { return r.mark != "" }) {
+			mark = "   "
+		}
+		// The rows under one line have their notes in one column.
+		label, labels := 0, make([]int, len(c.list))
+		for i, from := 0, 0; i < len(c.list); i++ {
+			if c.list[i].head != "" {
+				label, from = 0, i
+			}
+			label = max(label, min(width(c.list[i].label)+3, w-6-len(mark)))
+			for j := from; j <= i; j++ {
+				labels[j] = label
+			}
+		}
+		c.fits = max(3, rows-len(out)-pick(c.scale == nil, 4, 6))
+		c.top = max(min(c.top, c.sel), c.sel-c.fits+1)
+		if len(c.list) <= c.fits {
+			c.top = 0
+		}
+		for i, r := range c.list[c.top:min(len(c.list), c.top+c.fits)] {
+			label := labels[c.top+i]
+			if (r.gap || r.head != "") && tight < 2 && i > 0 {
+				gap()
+			}
+			if r.head != "" && tight < 2 {
+				add(paper, apart(w-6, []span{{"", "  "}, {faint, r.head}}, []span{{faint, r.corner}})...)
+			}
+			here := c.top+i == c.sel && !r.off
+			ground, bar := paper, span{"", " "}
+			if here {
+				ground, bar = chosen, span{pick(r.tone == "", bold, r.tone), "▌"}
+			}
+			line := []span{bar, {"", " "}}
+			if mark != "" {
+				line = append(line, span{r.tone, fit(r.mark, 3)})
+			}
+			style := pick(here, bold, "")
+			if r.off {
+				style = faint
+			}
+			end := append(slices.Clone(r.gauge), span{pick(r.soft || r.off, faint, ""), r.right})
+			if len(mark)+label+wide(end) > w-6 { // the number says enough
+				end = []span{{end[len(end)-1].style, strings.TrimSpace(r.right)}}
+			}
+			room := w - 6 - len(mark) - label - pick(r.right == "", 0, wide(end)+2)
+			note := r.note
+			if room < width(note) { // the first part of it says the most
+				note, _, _ = strings.Cut(note, " · ")
+			}
+			if room < width(note) {
+				note = pick(room < 12, "", clipTo(note, room))
+			}
+			line = append(line, span{style, r.label}, span{"", strings.Repeat(" ", max(0, label-width(r.label)))})
+			line = append(line, span{pick(r.hot, yellow, faint), note})
+			add(ground, apart(w-6, line, end)...)
+		}
+		if c.scale != nil {
+			name, levels, at := c.scale()
+			if w-6-len(mark)-label < 31 { // the usual five levels take that much
+				label = width(name) + 3
+			}
+			gap()
+			add(paper, append([]span{{"", "  " + mark + fit(name, label)}}, scaled(levels, at, w-6-len(mark)-label)...)...)
 		}
 	}
 	gap()
-	if m.ask != "" {
-		out = append(out, paint(faint, m.ask))
-		gap()
+	if keys := c.keys(); keys != nil {
+		if tight < 2 {
+			out = append(out, "\x1b[0"+edge+paper+"m│\x1b[0"+t.shade(.17)+paper+"m"+strings.Repeat("─", w-2)+"\x1b[0"+edge+paper+"m│")
+		}
+		add(paper, append([]span{{"", "  "}}, keys...)...)
 	}
-	for i, it := range m.items {
-		here := i == m.sel && !it.off
-		mark, label := "  ", it.label
-		if here {
-			mark, label = paint(it.tool.Colour, "❯ "), paint(bold, label)
-		} else if it.off {
-			label = paint(faint, label)
+	return append(out, "\x1b[0"+edge+paper+"m╰"+strings.Repeat("─", w-2)+"╯")
+}
+
+// keys says what the keys do, the same way on every card.
+func (c *card) keys() (out []span) {
+	add := func(key, does string) {
+		if out != nil {
+			out = append(out, span{"", "   "})
 		}
-		badge := it.badge.text
-		if room := w - 5 - width(it.label); width(badge) > room { // the name matters more
-			if badge, _, _ = strings.Cut(badge, " · "); width(badge) > room {
-				badge = ""
-			}
+		out = append(out, span{bold, key}, span{faint, " " + does})
+	}
+	if len(c.list) > 1 {
+		add("↑ ↓", "move")
+	} else if c.long > c.fits {
+		add("↑ ↓", "scroll")
+	}
+	if c.scale != nil {
+		if name, levels, _ := c.scale(); len(levels) > 1 {
+			add("← →", strings.ToLower(name))
 		}
-		badge = paint(it.badge.style, badge)
-		out = append(out, fit(mark+it.tool.dot()+" "+label, w-width(badge)-1)+" "+badge)
-		if tight == 0 || tight == 1 && here {
-			for _, l := range it.lines {
-				out = append(out, "    "+l)
-			}
+	}
+	if len(c.list) > 0 {
+		add("enter", pick(c.enter == "", "choose", c.enter))
+		if c.list[c.sel].tool != nil {
+			add("m", "model")
 		}
-		if it.review && here {
-			box := "[ ]"
-			if m.review {
-				box = paint(green, "[x]")
-			}
-			out = append(out, "    "+box+" Have it review the changes first "+paint(faint, "(r)"))
-		}
-		gap()
+	}
+	if c.close != nil {
+		add("esc", c.esc)
 	}
 	return out
 }
 
-func (m *menu) footer(w, tight int) (out []string) {
-	keys := [][2]string{{"↑↓", "choose"}, {"enter", m.verb}, {"p", "read the handoff"}, {"?", "help"}, {"esc", m.leave}}
-	switch {
-	case m.page != "":
-		keys = [][2]string{{"↑↓", "scroll"}, {"esc", "back"}}
-	case !slices.ContainsFunc(m.items, func(i item) bool { return i.text != nil }):
-		keys = slices.Delete(keys, 2, 3)
+// scaled shows the levels of something, and which one it is.
+func scaled(levels []string, at, room int) (out []span) {
+	between := "  "
+	if len(strings.Join(levels, "    "))+2 > room {
+		between = ""
 	}
-	line := ""
-	for {
-		line = " "
-		for _, k := range keys {
-			line += " " + k[0] + " " + paint(faint, k[1]) + "  "
+	for i, l := range levels {
+		if i > 0 {
+			out = append(out, span{"", between})
 		}
-		if line = strings.TrimRight(line, " "); width(line) <= w || len(keys) < 4 {
-			break
-		}
-		keys = slices.Delete(keys, len(keys)-2, len(keys)-1) // help first, then the handoff
+		out = append(out, span{pick(i == at, bold+";7", faint), " " + l + " "})
 	}
-	out = append(out, fit(line, w))
-	if m.foot != "" && m.page == "" && tight == 0 {
-		out = append(out, "  "+paint(faint, clip(m.foot, w-4)))
+	if len(levels) == 0 {
+		out = []span{{faint, " cannot be changed"}}
 	}
 	return out
 }
 
-// wrapStyled wraps a line that may have a styled start, such as a number.
-func wrapStyled(s string, w int) []string {
+// apart puts one text at the left and the other at the right of w columns, after
+// a margin of two.
+func apart(w int, left, right []span) []span {
+	n := max(1, w+2-wide(left)-wide(right))
+	return append(append(slices.Clone(left), span{"", strings.Repeat(" ", n)}), right...)
+}
+
+func wide(spans []span) (n int) {
+	for _, s := range spans {
+		n += width(s.text)
+	}
+	return n
+}
+
+// clipTo shortens plain text to w columns.
+func clipTo(s string, w int) string {
 	if width(s) <= w {
-		return []string{s}
+		return s
 	}
-	if !strings.Contains(s, "\x1b") {
-		return wrap(s, w)
-	}
-	i := strings.LastIndex(s, "\x1b[0m") + 4
-	head := s[:i]
-	pad := width(head) + 1
-	var out []string
-	for n, l := range wrap(strings.TrimSpace(s[i:]), w-pad) {
-		if n == 0 {
-			out = append(out, head+" "+l)
-		} else {
-			out = append(out, strings.Repeat(" ", pad)+l)
+	return strings.TrimRight(sgr.ReplaceAllString(fit(s, w), ""), " ")
+}
+
+// write draws spans on a background, exactly w columns wide.
+func (t theme) write(ground string, spans []span, w int) string {
+	var b strings.Builder
+	n := 0
+	for _, s := range spans {
+		text := s.text
+		if n+width(text) > w {
+			if text = clipTo(text, w-n); n >= w {
+				break
+			}
 		}
+		style := pick(s.style == "", "", ";"+s.style)
+		if s.style == faint {
+			style = t.shade(.62)
+		} else if noColor && s.style != bold {
+			style = ""
+		}
+		fmt.Fprintf(&b, "\x1b[0%s%sm%s", style, ground, text)
+		n += width(text)
+	}
+	fmt.Fprintf(&b, "\x1b[0%sm%s", ground, strings.Repeat(" ", max(0, w-n)))
+	return b.String()
+}
+
+// spansOf reads the few marks that texts of cards use: *bold* and _faint_.
+func spansOf(s string) (out []span) {
+	for s != "" {
+		i := strings.IndexAny(s, "\x01\x03")
+		if i < 0 {
+			return append(out, span{"", s})
+		}
+		out = append(out, span{"", s[:i]})
+		mark := s[i : i+1]
+		text, rest, _ := strings.Cut(s[i+1:], mark)
+		out = append(out, span{pick(mark == "\x01", bold, faint), text})
+		s = rest
 	}
 	return out
 }
 
-// frame puts a border around lines. The folder goes at the top right.
-func frame(lines []string, w int, where string) []string {
-	edge := func(s string) string { return paint(faint, s) }
-	if room := w - len(app) - 9; width(where) > room {
-		where = "…" + string([]rune(where)[max(0, len([]rune(where))-max(room-1, 0)):])
+func strong(s string) string { return "\x01" + s + "\x01" }
+func soft(s string) string   { return "\x03" + s + "\x03" }
+
+// open puts a card up. The one before it, if there is one, comes back only if
+// this card's close shows it again.
+func (h *Host) open(c *card) {
+	if h.card != nil && h.card.wait { // the tool that it was typed for does not come
+		h.early = nil
 	}
-	rule := strings.Repeat("─", max(0, w-width(app)-width(where)-8))
-	out := []string{edge("╭─ ") + paint(bold, app) + edge(" "+rule+" "+where+" ─╮")}
-	for _, l := range lines {
-		out = append(out, edge("│ ")+fit(l, w-4)+edge(" │"))
-	}
-	return append(out, edge("╰"+strings.Repeat("─", max(0, w-2))+"╯"))
+	c.opened = time.Now()
+	c.remake()
+	h.card = c
+	h.draw()
 }
 
-// lines draws a tool's limits, one line for each set of models. When there is
-// little room the gauges get shorter, so that the numbers stay.
-func (u Usage) lines(now int64, room int) (out []string) {
-	groups := u.groups(now)
-	for _, w := range u.live(now) { // a limit on one model matters once it is close
-		if !slices.Contains(groups, w.Group) && w.Used >= nearAt {
-			groups = append(groups, w.Group)
-		}
+func (h *Host) draw() {
+	if h.card == nil {
+		return
 	}
-	// What stands after each gauge, and how wide that column is.
-	column := map[string]int{}
-	after := func(w Window) string {
-		switch {
-		case w.Used < fullAt:
-			return fmt.Sprintf(" %3.0f%%", w.Used)
-		case len(groups) > 1 && w.ResetsAt > 0 && room >= 50: // each set has its own time
-			return " until " + clock(w.ResetsAt)
-		}
-		return " full"
+	lines, w := h.tty.fit(h.card)
+	var v *vt
+	if h.front != nil {
+		v = h.front.vt
+		v.hide()
 	}
-	for _, g := range groups {
-		for _, w := range u.of(g, now) {
-			column[w.Name] = max(column[w.Name], len(after(w)))
-		}
+	h.tty.lay(v, lines, w, h.foot())
+	h.drawn, h.stale = time.Now(), false
+}
+
+func (d *display) fit(c *card) ([]string, int) { return c.draw(d.theme, d.cols, d.rows) }
+
+// freshen puts what has changed since into an open card: new numbers, or a tool
+// that needs the user.
+func (h *Host) freshen() {
+	if h.card != nil {
+		h.card.remake()
+		h.draw()
 	}
-	for size := 10; size >= 3; size-- {
-		out = nil
-		widest := 0
-		for _, g := range groups {
-			var l []span
-			if len(groups) > 1 {
-				l = append(l, span{faint, fit(oneLine(g, 14), 16)})
-			}
-			for i, w := range u.of(g, now) {
-				if i > 0 {
-					l = append(l, span{"", "   "})
-				}
-				l = append(l, span{faint, w.Name + " "})
-				l = append(l, gauge(w.Used, size)...)
-				l = append(l, span{level(w.Used, ""), fmt.Sprintf("%-*s", column[w.Name], after(w))})
-			}
-			out = append(out, paintAll(l))
-			widest = max(widest, width(out[len(out)-1]))
-		}
-		if widest <= room {
+}
+
+// shut takes the card away and lets the tool in view go on.
+func (h *Host) shut() {
+	h.card = nil
+	h.look()
+	h.catchUp()
+}
+
+// catchUp gives the tool in view what was typed while a card said that it comes.
+func (h *Host) catchUp() {
+	if c := h.front; c != nil && len(h.early) > 0 && !c.login {
+		c.draft = true
+		c.write(h.early)
+	}
+	h.early = nil
+}
+
+// plain is the text in what the user has typed, without the keys that do
+// something.
+func plain(b []byte) (out []byte) {
+	for len(b) > 0 {
+		t, rest, ok := next(b)
+		if !ok {
 			break
 		}
-	}
-	if len(out) > 0 && now-u.Updated > 1800 {
-		out[len(out)-1] += paint(faint, "   "+ago(time.Unix(u.Updated, 0)))
+		if t.kind == 0 || t.raw[0] == 0x7f {
+			out = append(out, t.raw...)
+		}
+		b = rest
 	}
 	return out
 }
 
-func helpText() []string {
-	key, _ := hotkey()
-	row := func(k, what string) string { return "  " + fit(k, 24) + paint(faint, what) }
-	title := func(s string) string { return paint(bold, s) }
-	return []string{
-		title("While you work"),
-		row(key.Name, "limits of all your tools, and where to go next"),
-		row("!"+app+" switch", "the same, typed inside Claude Code"),
-		"",
-		title("In the menu"),
-		row("↑ ↓ and enter", "choose"),
-		row("p", "read the handoff before it is sent"),
-		row("r", "have the tool you return to review the changes"),
-		row("esc", "go back to where you were"),
-		"",
-		title("Commands"),
-		row(app, "limits, a new session, or your last one"),
-		row(app+" claude", "open a tool directly; also agy and codex"),
-		row(app+" from claude", "carry on a session started without "+app),
-		row(app+" brief", "print the handoff for your last session here"),
-		"",
-		title("The line at the bottom"),
-		"  " + paintAll(gauge(42, 10)) + " 42%          " + paint(faint, "used so far: yellow from 70%, red from 90%"),
-		row("~40 min left", "at the pace of the last hour"),
-		"",
-		paint(faint, "Limits come from the tools themselves. A handoff goes only"),
-		paint(faint, "to the tool you choose, and only when you choose it."),
+// typed handles what the user types while a card is open.
+func (h *Host) typed(b []byte) {
+	c := h.card
+	if c.raw != nil && c.raw(b) {
+		return
 	}
+	// Someone may be typing when a card opens by itself. Those keys are for the
+	// tool, until there is a pause.
+	if c.own && h.front != nil && time.Since(c.opened) < 700*time.Millisecond {
+		if _, _, _, ok := h.key.Find(b); !ok { // the key asks for the card that is open already
+			c.opened = time.Now()
+			h.front.send(b)
+		}
+		return
+	}
+	if start, end, press, ok := h.key.Find(b); ok && start > 0 {
+		h.typedOn(b[:start])
+		h.typedOn(b[start:])
+		return
+	} else if ok {
+		if press {
+			if o := h.other(); c.jump && o != nil {
+				h.card = nil
+				h.visit(o)
+			} else if c.close != nil {
+				c.close()
+			}
+		}
+		if end < len(b) {
+			h.typedOn(b[end:])
+		}
+		return
+	}
+	if c.wait {
+		h.early = append(h.early, plain(b)...)
+		return
+	}
+	text := len(readKeys(b)) > 8 // not keys for a card, but it can come after a choice
+	for len(b) > 0 {
+		var k rune
+		if k, b = oneKey(b); text && k != keyEnter {
+			return
+		}
+		switch {
+		case k == keyEsc || k == 'q':
+			if c.close != nil {
+				c.close()
+			}
+		case k == keyUp || k == 'k':
+			c.move(-1)
+		case k == keyDown || k == 'j' || k == '\t':
+			c.move(1)
+		case k == ' ' && len(c.list) == 0:
+			c.move(max(1, c.fits-2))
+		case k == keyLeft || k == 'h' || k == keyRight || k == 'l':
+			if c.side != nil {
+				c.side(pick(k == keyRight || k == 'l', 1, -1))
+			}
+		case len(c.list) == 0 || c.list[c.sel].off:
+		case k == 'm' && c.list[c.sel].tool != nil:
+			h.models(c, c.list[c.sel].tool)
+		case k == 'p' && c.list[c.sel].text != nil:
+			h.read(c, c.list[c.sel].text())
+		case k == keyEnter:
+			if time.Since(c.moved) > 400*time.Millisecond { // or it was aimed at another line
+				c.list[c.sel].pick()
+			}
+		}
+		if h.card != c {
+			if k == keyEnter && (h.card == nil || h.card.wait) {
+				h.typedOn(b) // for the tool that they chose
+			}
+			return
+		}
+		if h.draw(); text {
+			return
+		}
+	}
+}
+
+// typedOn goes on with what came after the menu key in one read.
+func (h *Host) typedOn(b []byte) {
+	if h.card != nil {
+		h.typed(b)
+	} else {
+		h.forward(b)
+	}
+}
+
+// read shows what a tool would get.
+func (h *Host) read(from *card, text func() string) {
+	back := func() { h.card = from; from.remake(); h.draw() }
+	page := &card{title: "What it gets", body: []string{soft("One moment…")}, esc: "back", close: back}
+	h.open(page)
+	h.work(text, func(s string) {
+		if h.card == page {
+			if page.body = []string{s}; s == "" {
+				page.body = []string{"Nothing yet: there is no conversation to hand over."}
+			}
+			h.draw()
+		}
+	})
+}
+
+// tell shows a message.
+func (h *Host) tell(title string, body []string, close func()) {
+	h.open(&card{title: title, body: body, esc: "close", close: close})
 }

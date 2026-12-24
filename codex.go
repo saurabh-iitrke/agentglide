@@ -30,6 +30,7 @@ type codexState struct {
 		ID, Name string
 		Agent    struct{ State string }
 		Model    struct {
+			ID        string
 			Name      string `json:"display_name"`
 			Reasoning string `json:"reasoning_level"`
 		}
@@ -66,7 +67,7 @@ func runCodex(run string) {
 		case "ping":
 			answer["result"] = object{}
 		case "tools/list":
-			answer["result"] = object{"tools": []object{{"name": codexTool, "title": app, "description": "The " + app + " status line.",
+			answer["result"] = object{"tools": []object{{"name": codexTool, "title": app, "description": "The status line.",
 				"inputSchema": object{"type": "object", "properties": object{}},
 				"_meta": object{"ui": object{"visibility": []string{"app"}},
 					"openai/ui": object{"entrypoints": []object{{"type": "statusline", "resourceUri": codexURI}}}}}}}
@@ -92,8 +93,7 @@ type codexFooter struct {
 	size          int64
 }
 
-// footer records Codex's state and returns two lines: what Codex would show,
-// and modelbaton's own.
+// footer records Codex's state and returns the line that Codex would show.
 func (c *codexFooter) footer(s codexState) any {
 	u := Usage{Updated: time.Now().Unix()}
 	for _, l := range s.Account.Limits {
@@ -102,9 +102,9 @@ func (c *codexFooter) footer(s codexState) any {
 		}
 	}
 	u = reported(c.run, codex, u)
+	noteModel(c.run, codex, inUse{use{s.Thread.Model.ID, s.Thread.Model.Reasoning}, s.Thread.Model.Name})
 	c.follow(s, u)
-	return object{"type": "col", "props": object{"gap": 0}, "children": []any{
-		codexText(codexOwn(s)), codexText(statusLine(codex, c.run, u, runWidth(c.run)))}}
+	return codexText(codexOwn(s))
 }
 
 // follow notes the session once it has a file, and any refusal in it.

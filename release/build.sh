@@ -10,7 +10,7 @@ rm -rf dist
 mkdir -p dist/npm/bin
 echo "$version" > dist/version
 # npm and PyPI show the README too, but not the pictures next to it.
-sed "s|](docs/|]($raw/docs/|g" README.md > dist/README.md
+sed "s|src=\"docs/|src=\"$raw/docs/|g" README.md > dist/README.md
 
 for target in darwin-arm64 darwin-amd64 linux-arm64 linux-amd64; do
 	os=${target%-*} arch=${target#*-}

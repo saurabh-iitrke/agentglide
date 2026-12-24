@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -30,15 +32,65 @@ type Tool struct {
 
 	Parse  func(s *Session, r io.Reader, when period) error
 	Limits func(ctx context.Context, t *Tool) (Usage, error)
+	Offer  func(ctx context.Context, t *Tool) (offer, error) // its models
+	Use    func(u, own use) []string                         // options for one of them; own is what it takes without
+	Once   map[string]int                                    // its options that count only when it is opened first, and how many values each has
 	// SignedIn answers for a tool whose own command for it is not enough.
 	SignedIn func(ctx context.Context, t *Tool) (yes, known bool)
-	Flags    func(self, run string) []string  // for one run; no settings file is changed
+	Rules    []string                         // files with a project's rules that it reads by itself
+	Flags    func(setup) []string             // for one run; no settings file is changed
 	Open     func(prompt string) []string     // arguments for a new session
 	Resume   func(id, prompt string) []string // arguments for an earlier one
 	Latest   func(cwd string) []SessionRef    // the last few sessions in a folder, newest first
 }
 
-var tools = []*Tool{claude, antigravity, codex}
+const maybeOne = -1
+
+// setup is what a tool is opened with, besides its session.
+type setup struct {
+	self, run string
+	letters   string // the folder with modelbaton's files for the tools
+	rules     string // the project's rules, if the tool does not read them by itself
+	note      string // what it should know from the start
+	tell      bool   // after a limit, do not go on by itself
+}
+
+// said is what the tool is told without a message in the conversation.
+func (s setup) said() string {
+	if s.rules == "" {
+		return s.note
+	}
+	return strings.TrimSpace(fmt.Sprintf("The rules for this project are in %s. Read them before you start, and follow them.\n\n%s", s.rules, s.note))
+}
+
+// sharedRules finds the rules of a project for a tool that does not read them by
+// itself. Most projects have them for one tool only.
+func sharedRules(t *Tool, cwd string) string {
+	dirs := []string{cwd}
+	for d := cwd; d != filepath.Dir(d); d = filepath.Dir(d) {
+		if exists(filepath.Join(d, ".git")) { // the top of the repository
+			if d != cwd {
+				dirs = append(dirs, d)
+			}
+			break
+		}
+	}
+	for _, d := range dirs {
+		if slices.ContainsFunc(t.Rules, func(name string) bool { return exists(filepath.Join(d, name)) }) {
+			return ""
+		}
+	}
+	for _, d := range dirs {
+		for _, name := range []string{"AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md", "GEMINI.md"} {
+			if f := filepath.Join(d, name); exists(f) {
+				return f
+			}
+		}
+	}
+	return ""
+}
+
+var tools = []*Tool{claude, codex, antigravity}
 
 func toolByName(name string) *Tool {
 	for _, t := range tools {
@@ -109,15 +161,30 @@ var claude = &Tool{
 	Bin: "claude", Also: []string{"~/.local/bin/claude", "~/.claude/local/claude"},
 	Install: "curl -fsSL https://claude.ai/install.sh | bash",
 	Check:   []string{"auth", "status"}, Login: []string{"auth", "login"},
-	Parse: parseClaude, Limits: claudeLimits,
-	Flags: func(self, run string) []string {
-		status := callback(self, "_status", "claude", run)
+	Parse: parseClaude, Limits: claudeLimits, Offer: claudeOffer,
+	Use: func(u, _ use) []string {
+		return append([]string{"--model", u.Model}, pick(u.Effort == "", nil, []string{"--effort", u.Effort})...)
+	},
+	Once:  map[string]int{"-c": 0, "--continue": 0, "--fork-session": 0, "-r": maybeOne, "--resume": maybeOne, "--from-pr": maybeOne, "--session-id": 1},
+	Rules: []string{"CLAUDE.md", ".claude/CLAUDE.md", "AGENTS.md"},
+	Flags: func(s setup) []string {
+		status := callback(s.self, "_status", "claude", s.run)
 		status["refreshInterval"] = 30
-		hook := []object{callback(self, "_hook", "claude", run)}
-		return []string{"--settings", encode(object{"statusLine": status, "hooks": object{
+		hook := []object{callback(s.self, "_hook", "claude", s.run)}
+		set := object{"statusLine": status, "hooks": object{
 			"SessionStart": []object{{"hooks": hook}},
 			"StopFailure":  []object{{"matcher": "rate_limit", "hooks": hook}},
-		}})}
+			// Only to read, and only there. A folder added with --add-dir would bring a
+			// question at every start.
+		}, "permissions": object{"allow": []string{"Read(/" + s.letters + "/**)"}}}
+		if s.tell {
+			set["autoContinueAtUsageLimit"] = false
+		}
+		args := []string{"--settings", encode(set)}
+		if said := s.said(); said != "" {
+			args = append(args, "--append-system-prompt", said)
+		}
+		return args
 	},
 	Open:   func(prompt string) []string { return maybe(nil, prompt) },
 	Resume: func(id, prompt string) []string { return maybe([]string{"--resume", id}, prompt) },
@@ -145,9 +212,12 @@ var antigravity = &Tool{
 	Bin: "agy", Also: []string{"~/.local/bin/agy"},
 	Install: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
 	Check:   []string{"login", "--status"}, Login: []string{"login"},
-	Parse: parseAntigravity, Limits: agyLimits,
-	Flags: func(self, run string) []string {
-		status := callback(self, "_status", "agy", run)
+	Parse: parseAntigravity, Limits: agyLimits, Offer: agyOffer,
+	Use:   func(u, _ use) []string { return []string{"--model", u.Model + pick(u.Effort == "", "", "-"+u.Effort)} },
+	Once:  map[string]int{"-c": 0, "--continue": 0, "-r": 1, "--resume": 1, "--conversation": 1, "-i": 1, "--prompt-interactive": 1},
+	Rules: []string{"GEMINI.md", "AGENTS.md"},
+	Flags: func(s setup) []string {
+		status := callback(s.self, "_status", "agy", s.run)
 		// Keep Antigravity's own line unless the user replaced it.
 		status["stack_with_default"] = true
 		var own struct {
@@ -161,7 +231,21 @@ var antigravity = &Tool{
 		}
 		// With the shared server, work could go on after the window is closed,
 		// while the next tool is editing the same files.
-		return []string{"--no-server", "--settings", encode(object{"statusLine": status})}
+		args := []string{"--no-server", "--settings", encode(object{"statusLine": status}), "--add-dir", s.letters}
+		if s.said() == "" {
+			return args
+		}
+		// It reads the AGENTS.md of every folder that it is given.
+		about, err := os.MkdirTemp(s.run, "about-")
+		if err != nil {
+			return args
+		}
+		text := s.note
+		if rules, err := os.ReadFile(s.rules); err == nil {
+			text = fmt.Sprintf("# The rules for this project, from %s\n\n%s\n\n%s", s.rules, rules, s.note)
+		}
+		os.WriteFile(filepath.Join(about, "AGENTS.md"), []byte(text), 0o600)
+		return append(args, "--add-dir", about)
 	},
 	Open: antigravityOpen,
 	Resume: func(id, prompt string) []string {
@@ -192,8 +276,14 @@ var codex = &Tool{
 		"/Applications/Codex.app/Contents/Resources/codex"},
 	Install: "npm install -g @openai/codex",
 	Login:   []string{"login"}, QuitKeys: true,
-	Parse: parseCodex, Limits: codexLimits, SignedIn: codexSignedIn,
-	Flags: func(self, run string) []string {
+	Parse: parseCodex, Limits: codexLimits, SignedIn: codexSignedIn, Offer: codexOffer,
+	Use: func(u, own use) []string {
+		// Codex has no other option for the effort, and warns about this one.
+		return append([]string{"-m", u.Model}, pick(u.Effort == own.Effort, nil, []string{"-c", "model_reasoning_effort=" + encode(u.Effort)})...)
+	},
+	Once:  map[string]int{"resume": maybeOne, "fork": maybeOne, "--last": 0, "--all": 0, "-i": 1, "--image": 1},
+	Rules: []string{"AGENTS.override.md", "AGENTS.md"},
+	Flags: func(s setup) []string {
 		// Codex starts the status line's server with few of its own variables.
 		var env []string
 		for _, name := range []string{"CODEX_HOME", strings.ToUpper(app) + "_HOME", strings.ToUpper(app) + "_KEY"} {
@@ -201,14 +291,23 @@ var codex = &Tool{
 				env = append(env, name+"="+encode(v))
 			}
 		}
-		return []string{
+		args := []string{
 			// The shared background server would keep working after the window
 			// is closed, while the next tool is editing the same files.
 			"--no-daemon",
-			"-c", "mcp_servers." + app + "={command=" + encode(self) + ",args=" + encode([]string{"_codex", run}) +
+			"-c", "mcp_servers." + app + "={command=" + encode(s.self) + ",args=" + encode([]string{"_codex", s.run}) +
 				",env={" + strings.Join(env, ",") + "}}",
 			"-c", "tui.status_line_provider={server=" + encode(app) + ",tool=" + encode(codexTool) + "}",
 		}
+		own, _ := os.ReadFile(filepath.Join(codexConfig(), "config.toml"))
+		if name := filepath.Base(s.rules); s.rules != "" && !bytes.Contains(own, []byte("project_doc_fallback_filenames")) && filepath.Base(filepath.Dir(s.rules)) != ".claude" {
+			args = append(args, "-c", "project_doc_fallback_filenames="+encode([]string{name}))
+			s.rules = ""
+		}
+		if said := s.said(); said != "" && !bytes.Contains(own, []byte("developer_instructions")) {
+			args = append(args, "-c", "developer_instructions="+encode(said))
+		}
+		return args
 	},
 	Open:   func(prompt string) []string { return maybe(nil, prompt) },
 	Resume: func(id, prompt string) []string { return maybe([]string{"resume", id}, prompt) },

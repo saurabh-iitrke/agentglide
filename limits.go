@@ -164,7 +164,32 @@ func codexSignedIn(ctx context.Context, t *Tool) (yes, known bool) {
 
 // codexAsk puts one question to Codex's app server, which runs no model for it.
 func codexAsk(ctx context.Context, t *Tool, method string, answer any) error {
-	c := quiet(ctx, t, "app-server")
+	hello := object{"id": 1, "method": "initialize", "params": object{"clientInfo": object{"name": app, "title": app, "version": version}}}
+	return talk(quiet(ctx, t, "app-server"), hello, func(line []byte, send func(any)) (done bool, err error) {
+		var m struct {
+			ID     int
+			Error  *struct{ Message string }
+			Result json.RawMessage
+		}
+		if json.Unmarshal(line, &m) != nil {
+			return false, nil
+		}
+		switch {
+		case m.Error != nil:
+			return true, errors.New(m.Error.Message)
+		case m.ID == 1:
+			send(object{"method": "initialized"})
+			send(object{"id": 2, "method": method, "params": object{}})
+		case m.ID == 2:
+			return true, json.Unmarshal(m.Result, answer)
+		}
+		return false, nil
+	})
+}
+
+// talk runs a program that takes and gives lines of JSON, until heard has all that
+// it wants to know.
+func talk(c *exec.Cmd, first any, heard func(line []byte, send func(any)) (done bool, err error)) error {
 	in, err := c.StdinPipe()
 	if err != nil {
 		return err
@@ -177,25 +202,13 @@ func codexAsk(ctx context.Context, t *Tool, method string, answer any) error {
 		return err
 	}
 	defer func() { in.Close(); c.Process.Kill(); c.Wait() }()
-	io.WriteString(in, encode(object{"id": 1, "method": "initialize", "params": object{"clientInfo": object{"name": app, "title": app, "version": version}}})+"\n")
+	send := func(v any) { io.WriteString(in, encode(v)+"\n") }
+	send(first)
 	lines := bufio.NewScanner(out)
 	lines.Buffer(nil, 4<<20)
 	for lines.Scan() {
-		var m struct {
-			ID     int
-			Error  *struct{ Message string }
-			Result json.RawMessage
-		}
-		if json.Unmarshal(lines.Bytes(), &m) != nil {
-			continue
-		}
-		switch {
-		case m.Error != nil:
-			return errors.New(m.Error.Message)
-		case m.ID == 1:
-			io.WriteString(in, `{"method":"initialized"}`+"\n"+encode(object{"id": 2, "method": method, "params": object{}})+"\n")
-		case m.ID == 2:
-			return json.Unmarshal(m.Result, answer)
+		if done, err := heard(lines.Bytes(), send); done {
+			return err
 		}
 	}
 	return errors.New("no answer")
@@ -248,34 +261,47 @@ func (t *Tool) signedIn(ctx context.Context) (yes, known bool) {
 // refresh asks the tools for their limits, unless what is known is newer than
 // maxAge. Answers arrive on the main loop.
 func (h *Host) refresh(maxAge time.Duration) {
+	h.scout(10 * time.Minute)
 	for _, t := range tools {
-		if h.asking[t] || t.path() == "" ||
-			time.Since(time.Unix(loadUsage(t).Updated, 0)) < maxAge {
-			continue
+		if t.path() != "" && (maxAge == 0 || time.Since(time.Unix(loadUsage(t).Updated, 0)) >= maxAge) {
+			h.ask(t, maxAge == 0)
 		}
-		h.asking[t] = true
-		go func() {
-			ctx, cancel := context.WithTimeout(h.ctx, 25*time.Second)
-			defer cancel()
-			yes, known := t.signedIn(ctx)
-			var u Usage
-			err := errors.New("signed out")
-			if yes || !known {
-				u, err = t.Limits(ctx, t)
-			}
-			h.later <- func() {
-				delete(h.asking, t)
-				if known {
-					h.signedOut[t] = !yes
-				}
-				if err == nil {
-					if own := h.usage(t).Active; h.running() && h.cur.tool == t && own != "" {
-						u.Active = own
-					}
-					saveUsage(t, u)
-				}
-				h.freshen()
-			}
-		}()
 	}
+}
+
+// ask reads the limits of one tool. An answer that is on its way already can be
+// from before what has just happened; now asks once more after it.
+func (h *Host) ask(t *Tool, now bool) {
+	if h.asking[t] {
+		h.askAgain[t] = h.askAgain[t] || now
+		return
+	}
+	h.asking[t] = true
+	go func() {
+		ctx, cancel := context.WithTimeout(h.ctx, 25*time.Second)
+		defer cancel()
+		yes, known := t.signedIn(ctx)
+		var u Usage
+		err := errors.New("signed out")
+		if yes || !known {
+			u, err = t.Limits(ctx, t)
+		}
+		h.later <- func() {
+			delete(h.asking, t)
+			if known {
+				h.signedOut[t] = !yes
+			}
+			if err == nil {
+				if own := h.usage(t).Active; h.kid(t) != nil && own != "" {
+					u.Active = own
+				}
+				saveUsage(t, u)
+			}
+			if h.askAgain[t] {
+				delete(h.askAgain, t)
+				h.ask(t, false)
+			}
+			h.freshen()
+		}
+	}()
 }

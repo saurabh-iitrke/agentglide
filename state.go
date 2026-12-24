@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"time"
 )
 
 // Window is one usage limit as the tool itself reports it.
@@ -21,12 +20,6 @@ type Usage struct {
 	Active  string   `json:"active,omitempty"` // the group the current model draws on
 	Windows []Window `json:"windows"`
 	Updated int64    `json:"updated"`
-	Trail   []Point  `json:"trail,omitempty"` // recent readings of the shortest window
-}
-
-type Point struct {
-	At   int64   `json:"at"`
-	Used float64 `json:"used"`
 }
 
 // SessionRef is a tool's own id for a session, and the file it is kept in.
@@ -43,7 +36,7 @@ type Limit struct {
 	Seen     bool   `json:"seen"` // the tool's limits showed it as well
 }
 
-const nearAt, warnAt, fullAt = 70.0, 90.0, 99.5
+const fullAt = 99.5 // percent; tools stop a little before the end
 
 var windowOrder = []string{"5h", "week", "month"}
 
@@ -142,6 +135,16 @@ func (u Usage) room(now int64) (used float64, ok bool) {
 	return used, ok
 }
 
+// left is how much the tool still has, in percent: of the fullest window that the
+// model in use draws on, or of the others when that one has run out.
+func (u Usage) left(now int64) (percent float64, ok bool) {
+	w, ok := u.worst(u.Active, now)
+	if !ok || w.Used >= fullAt {
+		w.Used, ok = u.room(now)
+	}
+	return max(0, 100-w.Used), ok
+}
+
 // add puts a newer reading over an older one. Windows that the newer source
 // does not mention are kept until they reset.
 func (u Usage) add(n Usage) Usage {
@@ -150,40 +153,7 @@ func (u Usage) add(n Usage) Usage {
 			n.Windows = append(n.Windows, w)
 		}
 	}
-	n.Trail = nil
-	if ws := n.of(n.Active, n.Updated); len(ws) > 0 && n.Active == u.Active {
-		for _, p := range u.Trail {
-			if p.Used <= ws[0].Used && n.Updated-p.At < 3600 {
-				n.Trail = append(n.Trail, p)
-			} else {
-				n.Trail = nil // it has reset, or this is too long ago
-			}
-		}
-	}
-	if ws := n.of(n.Active, n.Updated); len(ws) > 0 {
-		if k := len(n.Trail); k == 0 || n.Trail[k-1].Used != ws[0].Used {
-			n.Trail = append(n.Trail, Point{n.Updated, ws[0].Used})
-		}
-	}
 	return n
-}
-
-// lasts estimates how long the shortest window holds at the pace of the last
-// hour. It is 0 without a clear pace, or if the window resets before that.
-func (u Usage) lasts(now int64) time.Duration {
-	ws := u.of(u.Active, now)
-	if len(ws) == 0 || len(u.Trail) < 2 {
-		return 0
-	}
-	spent, took := ws[0].Used-u.Trail[0].Used, now-u.Trail[0].At
-	if spent < 3 || took < 600 || ws[0].Used >= fullAt {
-		return 0
-	}
-	left := int64((100 - ws[0].Used) / spent * float64(took))
-	if ws[0].ResetsAt > 0 && now+left >= ws[0].ResetsAt {
-		return 0
-	}
-	return time.Duration(left) * time.Second
 }
 
 func appHome() string {

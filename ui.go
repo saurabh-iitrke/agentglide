@@ -48,48 +48,63 @@ func paintAll(spans []span) string {
 	return b.String()
 }
 
-// level is the colour for a limit that is this full.
-func level(used float64, calm string) string {
+// level is the colour for a limit of which this much is left, in percent.
+func level(left float64, calm string) string {
 	switch {
-	case used >= warnAt:
+	case left <= 10:
 		return red
-	case used >= nearAt:
+	case left <= 30:
 		return yellow
 	}
 	return calm
 }
 
-// gauge draws how much of a limit is used. It looks full only when it is. Its
-// colour says how full, never which tool: that is what the dots are for.
-func gauge(used float64, w int) []span {
-	n := int(math.Round(used / 100 * float64(w)))
-	if used >= fullAt {
-		n = w
-	} else {
-		n = min(max(n, 0), w-1)
-		if used >= 1 {
-			n = max(n, 1)
-		}
+// gauge draws how much of a limit is left. Its colour says how much, never which
+// tool: that is what the dots are for.
+func gauge(left float64, w int) []span {
+	n := min(int(math.Round(left/100*float64(w))), w)
+	if left > 0 {
+		n = max(n, 1)
 	}
-	return []span{{level(used, green), strings.Repeat("━", n)}, {faint, strings.Repeat("─", w-n)}}
+	return []span{{level(left, green), strings.Repeat("━", n)}, {faint, strings.Repeat("─", w-n)}}
 }
 
 var sgr = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 
-// runeWidth is how many columns a character takes. It covers what people type
-// in prompts; a rare miss only shifts one line of a preview.
+// runeWidth is how many columns a character takes. A rare miss only shifts one
+// line until the tool draws it again.
 func runeWidth(r rune) int {
 	switch {
+	case r < 0x20:
+		return 0
+	case r < 0x300:
+		return 1
 	case unicode.In(r, unicode.Mn, unicode.Me, unicode.Cf):
 		return 0
 	case r < 0x1100:
 		return 1
-	case r <= 0x115f, r >= 0x2e80 && r <= 0xa4cf, r >= 0xac00 && r <= 0xd7a3, r >= 0xf900 && r <= 0xfaff,
+	case r <= 0x115f, r >= 0x2e80 && r <= 0xa4cf && r != 0x303f, r >= 0xac00 && r <= 0xd7a3, r >= 0xf900 && r <= 0xfaff,
 		r >= 0xfe30 && r <= 0xfe6f, r >= 0xff00 && r <= 0xff60, r >= 0xffe0 && r <= 0xffe6,
-		r >= 0x1f300 && r <= 0x1faff, r >= 0x20000 && r <= 0x3fffd:
+		r >= 0x1f300 && r <= 0x1f64f, r >= 0x1f680 && r <= 0x1f6ff, r >= 0x1f7e0 && r <= 0x1f7ff, r >= 0x1f900 && r <= 0x1f9ff,
+		r >= 0x1fa70 && r <= 0x1faff, r >= 0x20000 && r <= 0x3fffd, unicode.Is(pictures, r):
 		return 2
 	}
 	return 1
+}
+
+// pictures are the older characters that terminals show two columns wide.
+var pictures = rangetable(0x231a, 0x231b, 0x23e9, 0x23ec, 0x23f0, 0x23f0, 0x23f3, 0x23f3, 0x25fd, 0x25fe, 0x2614, 0x2615, 0x2648, 0x2653,
+	0x267f, 0x267f, 0x2693, 0x2693, 0x26a1, 0x26a1, 0x26aa, 0x26ab, 0x26bd, 0x26be, 0x26c4, 0x26c5, 0x26ce, 0x26ce, 0x26d4, 0x26d4,
+	0x26ea, 0x26ea, 0x26f2, 0x26f3, 0x26f5, 0x26f5, 0x26fa, 0x26fa, 0x26fd, 0x26fd, 0x2705, 0x2705, 0x270a, 0x270b, 0x2728, 0x2728,
+	0x274c, 0x274c, 0x274e, 0x274e, 0x2753, 0x2755, 0x2757, 0x2757, 0x2795, 0x2797, 0x27b0, 0x27b0, 0x27bf, 0x27bf, 0x2b1b, 0x2b1c,
+	0x2b50, 0x2b50, 0x2b55, 0x2b55)
+
+func rangetable(pairs ...uint16) *unicode.RangeTable {
+	t := &unicode.RangeTable{}
+	for i := 0; i < len(pairs); i += 2 {
+		t.R16 = append(t.R16, unicode.Range16{Lo: pairs[i], Hi: pairs[i+1], Stride: 1})
+	}
+	return t
 }
 
 func width(s string) (n int) {
@@ -197,16 +212,16 @@ func clipMiddle(s string, head, tail int) string {
 	return strings.TrimSpace(string(r[:head])) + "\n[…]\n" + strings.TrimSpace(string(r[len(r)-tail:]))
 }
 
-// clock is a time of day, with the date only when it is not within a day.
-func clock(unix int64) string {
+// at is a time as people say it: "at 14:00", "on Mon at 14:00" or "on 2 Jan".
+func at(unix int64) string {
 	t := time.Unix(unix, 0)
 	switch d := time.Until(t); {
 	case d < 20*time.Hour:
-		return t.Format("15:04")
+		return "at " + t.Format("15:04")
 	case d < 6*24*time.Hour:
-		return t.Format("Mon 15:04")
+		return "on " + t.Format("Mon") + " at " + t.Format("15:04")
 	}
-	return t.Format("2 Jan")
+	return "on " + t.Format("2 Jan")
 }
 
 func ago(t time.Time) string {
@@ -224,9 +239,21 @@ func ago(t time.Time) string {
 	}
 }
 
+// tail shortens a path to w columns. Its end says more than its start.
+func tail(path string, w int) string {
+	if width(path) <= w {
+		return path
+	}
+	r := []rune(path)
+	for len(r) > 0 && width(string(r)) >= w {
+		r = r[1:]
+	}
+	return "…" + string(r)
+}
+
 func tilde(path string) string {
 	if h := userHome(); h != "" && (path == h || strings.HasPrefix(path, h+"/")) {
-		return "~" + path[len(h):]
+		path = "~" + path[len(h):]
 	}
-	return path
+	return clean(path)
 }

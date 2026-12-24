@@ -1,5 +1,5 @@
-// modelbaton runs Claude Code, Antigravity and Codex in one terminal tab, and
-// hands the work from one to the next when a usage limit is reached.
+// modelbaton runs Claude Code, Codex and Antigravity side by side in one terminal
+// tab. They can take over each other's work, check it, or do another task.
 package main
 
 import (
@@ -11,22 +11,31 @@ import (
 	"time"
 )
 
-const version = "0.2.2"
+const version = "0.3.0"
 
-const usageText = `modelbaton: Claude Code, Antigravity and Codex in one terminal tab
+const usageText = `modelbaton: Claude Code, Codex and Antigravity in one terminal tab
 
-  modelbaton                      see your limits, then start a session or go
-                                  on with your last one in this folder
-  modelbaton claude|agy|codex     open a tool; options after -- go to it
+  modelbaton                      go on with your last session in this folder,
+                                  or start a new one in any tool
+  modelbaton claude|codex|agy     open a tool; options after -- go to it
   modelbaton from claude [codex]  go on with your last Claude Code session here,
                                   in the tool you name or choose
-  modelbaton brief [claude]       print the handoff for your last session here
+  modelbaton brief [claude]       print the record of your last session here
   modelbaton switch               open the menu from inside a tool: type
                                   !modelbaton switch in Claude Code
   modelbaton version
 
-While you work, press ctrl+] to see all your limits and change tools. To use
-another key, set MODELBATON_KEY, for example to ctrl+g.
+While you work:
+
+  ctrl + space                    opens the menu: another tool can continue your
+                                  work, check your changes, or do another task
+  ctrl + space + space            jumps to your other tool: keep holding ctrl and
+                                  press space twice
+  m                               in the menu: the model and effort of a tool
+  p                               in the menu: read what a tool will get
+
+You can choose another key in the menu under Settings, or with MODELBATON_KEY,
+for example ctrl+g.
 `
 
 func main() { os.Exit(run(os.Args[1:])) }
@@ -108,16 +117,18 @@ func run(args []string) int {
 		if len(named) > 0 {
 			only = named[0]
 		}
-		if past = findRecent(cwd, only); past == nil {
+		found := earlier(cwd, only, 1)
+		if len(found) == 0 {
 			return fail("there is no earlier session for %s", tilde(cwd))
 		}
+		past = found[0]
 		if verb == "brief" {
 			s, err := past.tool.Read(past.ref.Transcript, period{})
 			if err != nil {
 				return fail("could not read the %s session: %v", past.tool.Name, err)
 			}
 			s.User = unpack(s.User, true)
-			fmt.Print(Brief(s, past.tool.Name, cwd))
+			fmt.Print(Brief(s, past.tool.Name, cwd, nil, false))
 			return 0
 		}
 	}
@@ -125,9 +136,10 @@ func run(args []string) int {
 	if inside != "" && exists(inside) {
 		return fail("you are already inside %s", app)
 	}
-	key, ok := hotkey()
-	if !ok {
-		return fail("%s_KEY=%s cannot be used; try ctrl+] or ctrl+g", strings.ToUpper(app), setting("KEY"))
+	if name := setting("KEY"); name != "" {
+		if _, ok := ParseHotkey(name); !ok {
+			return fail("%s_KEY=%s cannot be used; try ctrl+space or ctrl+g", strings.ToUpper(app), name)
+		}
 	}
 	self, err := os.Executable()
 	if err != nil {
@@ -137,28 +149,28 @@ func run(args []string) int {
 	if err != nil {
 		return fail("%v", err)
 	}
-	h := newHost(dir, self, cwd, key, extra)
-	var failed error
+	dropOldLetters()
+	h := newHost(dir, self, cwd, extra)
+	begin := h.home
+	switch {
+	case past != nil:
+		legs := []leg{{tool: past.tool, ref: past.ref, when: period{until: time.Now()}}}
+		begin = func() {
+			h.where("Continue “"+past.title+"”", "From "+past.tool.Name+", "+ago(past.at)+".", legs, func() { h.quit(0) })
+		}
+		if len(named) == 2 {
+			begin = func() { h.takeOver(named[1], legs) }
+		}
+	case len(named) == 1:
+		begin = func() { h.begins(named[0]) }
+	}
 	code, err := h.Run(func() {
-		switch {
-		case past != nil && len(named) == 2:
-			h.legs = []leg{{tool: past.tool, ref: past.ref, when: period{until: time.Now()}}}
-			h.enter(named[1], false)
-		case past != nil:
-			h.showContinue(past, func() { h.quit(0) })
-		case len(named) == 1:
-			if failed = h.open(named[0], nil, ""); failed != nil {
-				h.quit(1)
-				return
-			}
-			h.refresh(10 * time.Minute)
-		default:
-			h.showHome()
+		if h.set.Greeted {
+			begin()
+		} else {
+			h.welcome(begin)
 		}
 	})
-	if err == nil {
-		err = failed
-	}
 	if err != nil {
 		os.RemoveAll(dir)
 		return fail("%v", err)

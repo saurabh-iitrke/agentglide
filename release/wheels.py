@@ -16,8 +16,8 @@ home = "https://github.com/saurabh-iitrke/modelbaton"
 metadata = f"""Metadata-Version: 2.4
 Name: modelbaton
 Version: {version}
-Summary: Hit your Claude Code usage limit? Carry on in Codex or Antigravity, in the same terminal tab.
-Keywords: claude-code,codex,antigravity,gemini,usage-limit,rate-limit,claude-code-usage-limit,codex-usage-limit,handoff,coding-agent,ai-agents,cli,terminal
+Summary: Claude Code, Codex and Antigravity in one terminal tab: the right model for each job, a second opinion, and no waiting at a Claude Code usage limit.
+Keywords: claude-code,codex,antigravity,gemini,usage-limit,rate-limit,claude-code-usage-limit,codex-usage-limit,handoff,second-opinion,code-review,model-switcher,coding-agent,ai-agents,cli,terminal
 License-Expression: MIT
 License-File: LICENSE
 Project-URL: Homepage, {home}

@@ -2,10 +2,13 @@ package main
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -41,24 +44,50 @@ func lacks(t *testing.T, text string, bad ...string) {
 func TestHotkeyForms(t *testing.T) {
 	k, _ := ParseHotkey("ctrl+]")
 	for in, press := range map[string]bool{
-		"\x1d": true, "\x1b[93;5u": true, "\x1b[93:125;5u": true, "\x1b[93;5:1u": true,
-		"\x1b[27;5;93~": true, "\x1b[93;69u": true, "ab\x1b[93;5u": true, "\x1b[93;5:3u": false,
+		"\x1d": true, "\x1d\x1d": true, "\x1b[93;5u": true, "\x1b[93:125;5u": true, "\x1b[93;5:1u": true,
+		"\x1b[27;5;93~": true, "\x1b[93;69u": true, "ab\x1b[93;5u": true, "\x1b[93;5:3u": false, "\x1b[93;5:2u": false, "\x1d\r": true, "a\x1db": true,
 	} {
 		if _, _, p, ok := k.Find([]byte(in)); !ok || p != press {
 			t.Errorf("%q: found %v press %v", in, ok, p)
 		}
 	}
-	for _, in := range []string{"]", "a\x1db", "\x1b[93;6u", "\x1b[93u", "\x1b[193;5u", "\x1b[A"} {
+	for _, in := range []string{"]", "\x1b[93;6u", "\x1b[93u", "\x1b[193;5u", "\x1b[A"} {
 		if _, _, _, ok := k.Find([]byte(in)); ok {
 			t.Errorf("%q taken as the hotkey", in)
 		}
 	}
-	if a, ok := ParseHotkey("Ctrl-G"); !ok || a.Name != "ctrl+g" {
+	space, _ := ParseHotkey(firstKey)
+	if _, _, _, ok := space.Find([]byte("\x1b\x00")); ok {
+		t.Error("with alt it is taken as well")
+	}
+	for _, in := range []string{"\x00", "\x00\x00", "\x1b[32;5u", "\x1b[27;5;32~"} {
+		if _, _, p, ok := space.Find([]byte(in)); !ok || !p {
+			t.Errorf("%q not taken as ctrl + space", in)
+		}
+	}
+	if space.Twice != "ctrl + space + space" {
+		t.Error(space.Twice)
+	}
+	if a, ok := ParseHotkey("Ctrl-G"); !ok || a.Name != "ctrl + g" {
 		t.Error("ctrl-g was not accepted")
 	}
-	for _, bad := range []string{"x", "ctrl+c", "ctrl+m", "ctrl+[", "ctrl+z", "ctrl+", "ctrl+f1"} {
+	for _, bad := range []string{"x", "space", "ctrl+c", "ctrl+m", "ctrl+[", "ctrl+z", "ctrl+", "ctrl+f1"} {
 		if _, ok := ParseHotkey(bad); ok {
 			t.Errorf("%q was accepted", bad)
+		}
+	}
+	for in, want := range map[string]string{"\x00\r": "\r", "a\x1b[32;5u\x1b[32;5:3ub\x00": "ab", "ab": "ab"} {
+		if got := string(space.without([]byte(in))); got != want {
+			t.Errorf("%q without the key is %q", in, got)
+		}
+	}
+	if k, ok := (settings{Key: "alt + space"}).hotkey(); !ok || k.Name != firstKey {
+		t.Errorf("a key that cannot be used gives %q", k.Name)
+	}
+	for in, want := range map[string]string{"\x00": "ctrl + space", "\x07": "ctrl + g", "\x1d": "ctrl + ]", "\x1b[32;5u": "ctrl + space", "\x1b[103;5u": "ctrl + g",
+		"\x03": "", "\x1b": "", "\r": "", "a": "", "\x1b[A": ""} {
+		if k, ok := anyCtrl([]byte(in)); ok != (want != "") || ok && k.Name != want {
+			t.Errorf("%q read as %q", in, k.Name)
 		}
 	}
 }
@@ -67,7 +96,7 @@ func TestReadKeys(t *testing.T) {
 	for in, want := range map[string][]rune{
 		"\x1b": {keyEsc}, "\x1b[27u": {keyEsc}, "1": {'1'}, "\x1b[49u": {'1'}, "\x1b[49;1:3u": nil, "\x1b[49;5u": nil,
 		"\x1b[A": {keyUp}, "\x1bOB": {keyDown}, "\x1b[1;1:1B\x1b[1;1:3B": {keyDown}, "\r": {keyEnter}, "\x1b[13u": {keyEnter},
-		"\x1b[<35;10;5M": nil, "\x1b[I": nil, "\x1b[?62;22c": nil, "jj\r": {'j', 'j', keyEnter}, "\x1b[B\r": {keyDown, keyEnter},
+		"\x1b[<35;10;5M": nil, "\x1b[I": nil, "\x1b[?62;22c": nil, "jj\r": {'j', 'j', keyEnter}, "\x1b[B\r": {keyDown, keyEnter}, "\x1b[C\x1bOD": {keyRight, keyLeft}, "\x1b\x1b": {keyEsc, keyEsc}, "\x1b\x1b[A": nil,
 	} {
 		if got := readKeys([]byte(in)); !slices.Equal(got, want) {
 			t.Errorf("%q read as %q, want %q", in, got, want)
@@ -95,7 +124,7 @@ func TestClaudeSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := Brief(s, "Claude Code", "/w")
+	b := Brief(s, "Claude Code", "/w", nil, true)
 	has(t, b, "Add login", "Use argon2 instead", "Next: wire argon2", "npm test → Exit code 1 no bcrypt",
 		"The user declined: Edit /w/login.js", "Database=Postgres", "- login.js", "completed: Add form", "[removed secret]")
 	lacks(t, b, "META", "NOTIFICATION", "SIDECHAIN", "HIDDEN", "/model", "sk-ant", "weekly limit")
@@ -108,7 +137,7 @@ func TestClaudeSession(t *testing.T) {
 {"type":"user","timestamp":"2026-12-22T11:00:04Z","message":{"content":[{"type":"tool_result","tool_use_id":"y","content":"ok"}]}}
 {"type":"assistant","timestamp":"2026-12-22T11:00:05Z","message":{"content":[{"type":"tool_use","id":"z","name":"Bash","input":{"command":"go test"}}]}}
 `), period{})
-	has(t, Brief(s, "Claude Code", "/w"), "What was done after that message, most recent last\n- Bash: go vet\n- Bash: go test (cut off before it finished)\n")
+	has(t, Brief(s, "Claude Code", "/w", nil, true), "What was done after that message, most recent last\n- Bash: go vet\n- Bash: go test (cut off before it finished)\n")
 	if f := failure("Bash", "x", "Exit code 1\n"+strings.Repeat("noise ", 200)+"REAL CAUSE"); !strings.Contains(f, "Exit code 1 […]") || !strings.HasSuffix(f, "REAL CAUSE") {
 		t.Error(f)
 	}
@@ -170,7 +199,7 @@ func TestLongSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := Brief(s, "Claude Code", t.TempDir())
+	b := Brief(s, "Claude Code", t.TempDir(), nil, true)
 	has(t, b, "Original request\nbuild a shop", "Summary of the earlier part\n## 1. Goal\nA shop.", "\n[…]\n", "## 9. Next\nThe cart.\n",
 		"(3 earlier ones are left out)\n- wish 3.", "- wish 14.", "run b", "run e")
 	lacks(t, b, "being continued", "system-reminder", "specific details", "without asking", "run a →", "wish 2.")
@@ -184,7 +213,7 @@ func TestAntigravitySession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := Brief(s, "Antigravity", "/w")
+	b := Brief(s, "Antigravity", "/w", nil, true)
 	has(t, b, "Fix the parser", "Looking.", "run_command go test → Command exited with code 2",
 		"edit_file /w/parse.go → target not found", "- parse.go", "in_progress: Fix quoting")
 	lacks(t, b, "CLOCK")
@@ -215,7 +244,7 @@ func TestCodexSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := Brief(s, "Codex", "/w")
+	b := Brief(s, "Codex", "/w", nil, true)
 	has(t, b, "Original request\nSpeed up the importer", "I will batch the inserts.", "in_progress: Batch inserts",
 		"command pytest -q → Exit code 1 1 failed KeyError: id", "edit → apply_patch verification failed", "- importer.py", "- b.py", "- command: ls\n- command: make slow (cut off before it finished)\n")
 	lacks(t, b, "INSTRUCTIONS", "/bin/zsh", "make slow →")
@@ -225,15 +254,66 @@ func TestCodexSession(t *testing.T) {
 }
 
 func TestGoalSurvivesANewRun(t *testing.T) {
-	first := Brief(&Session{User: []string{"Build the importer", "Use CSV"}, Assistant: []string{"ok"}}, "Claude Code", "/none")
-	log := encode(object{"type": "USER_INPUT", "created_at": time.Now(), "content": first}) + "\n" +
-		encode(object{"type": "USER_INPUT", "created_at": time.Now(), "content": "Now add XLSX"}) + "\n"
-	path := write(t, t.TempDir()+"/t.jsonl", log)
-	b, args := handoff([]leg{{tool: antigravity, ref: SessionRef{"a", path}}}, "", claude, "/none", false)
-	has(t, b, "## Original request\nBuild the importer\n", "\n- Use CSV\n- Now add XLSX\n")
-	if strings.Count(b, briefMark) != 1 || !slices.Equal(args, []string{b}) {
-		t.Error("handoff nested inside a handoff")
+	t.Setenv("MODELBATON_HOME", t.TempDir())
+	first := Brief(&Session{User: []string{"Build the importer", "Use CSV"}, Assistant: []string{"ok"}}, "Claude Code", "/none", nil, true)
+	for name, opening := range map[string]string{
+		"now":            "Carry on from Claude Code: Build the importer\n\nRead `" + letter("/none", "work", first) + "` first.",
+		"in version 0.2": briefMark + " Build the importer\n\n" + first,
+	} {
+		log := encode(object{"type": "USER_INPUT", "created_at": time.Now(), "content": opening}) + "\n" +
+			encode(object{"type": "USER_INPUT", "created_at": time.Now(), "content": "Now add XLSX"}) + "\n"
+		path := write(t, t.TempDir()+"/t.jsonl", log)
+		m, resume := handOver([]leg{{tool: antigravity, ref: SessionRef{"a", path}}}, "", claude, "/none", false, []string{"Codex is open as well."})
+		if resume != "" || !strings.HasPrefix(m.text, "Carry on from Antigravity: Build the importer\n\nRead `"+m.file+"` first.") {
+			t.Errorf("%s: %q %q", name, m.text, resume)
+		}
+		b := read(t, m.file)
+		has(t, b, "## Original request\nBuild the importer\n", "\n- Use CSV\n- Now add XLSX\n", "## Also open\nCodex is open as well.")
+		if strings.Contains(b, "Carry on from") || strings.Count(b, "## Original request") != 1 {
+			t.Errorf("%s: a record inside a record:\n%s", name, b)
+		}
 	}
+}
+
+// The user can type something next to a message of modelbaton's and send both.
+func TestWordsNextToAMessage(t *testing.T) {
+	t.Setenv("MODELBATON_HOME", t.TempDir())
+	const secret = "ghp_abcdefghijklmnopqrstuvwxyz0123"
+	d := repo(t)
+	base := head(d)
+	write(t, d+"/a.txt", "two\n")
+	path := write(t, t.TempDir()+"/s.jsonl", claudeLine("user", "Push it with "+secret)+claudeLine("assistant", "Done."))
+	mine := []leg{{tool: claude, ref: SessionRef{"a", path}}}
+	work, _ := handOver(mine, "", codex, d, false, nil)
+	since, _ := handOver([]leg{{tool: codex, ref: SessionRef{"b", path}, tree: "x"}, mine[0]}, "y", codex, d, false, nil)
+	check, why := checkRequest(mine, base, d, nil)
+	s, _ := claude.Read(path, period{})
+	for name, m := range map[string]mail{"work": work, "since": since, "check " + why: check,
+		"checked": answerLetter(s, "Claude Code", aCheck, d), "task": answerLetter(s, "Claude Code", aTask, d)} {
+		if m.file == "" || strings.Contains(m.text+read(t, m.file), secret) {
+			t.Errorf("%s: the message is %q", name, m.text)
+		}
+		for sent, theirs := range map[string][]string{m.text: nil, "be quick\n\n" + m.text: {"be quick"}, m.text + " And be quick.": {"And be quick."},
+			"one\n\n" + m.text + "\n\n" + work.text + " two": {"one\n\n\n\n two"}} {
+			if got := unpack([]string{"Build it", sent}, true); !slices.Equal(got, append([]string{"Build it"}, theirs...)) {
+				t.Errorf("%s: of %q this is left: %q", name, sent, got)
+			}
+		}
+	}
+	if got := unpack([]string{work.text + " Two more."}, true); !slices.Equal(got, []string{"Push it with [removed secret]", "Two more."}) {
+		t.Errorf("a new run knows %q", got)
+	}
+	if note := taskNote(mine, "Claude Code", claude.titleOf(path), d); strings.Contains(note, secret) {
+		t.Error(note)
+	}
+	theirs := "Do thoughts/shared/handoffs/ENG-2166/2026-12-20_plan.md, but not the API" // a folder of their own
+	if got := unpack([]string{theirs, theirs}, true); len(got) != 2 {
+		t.Errorf("only %q is left", got)
+	}
+}
+
+func claudeLine(kind, text string) string {
+	return encode(object{"type": kind, "timestamp": time.Now(), "message": object{"content": []object{{"type": "text", "text": text}}}}) + "\n"
 }
 
 func TestRedactAndClean(t *testing.T) {
@@ -389,22 +469,10 @@ func TestStanding(t *testing.T) {
 
 func TestUsageOverTime(t *testing.T) {
 	now := time.Now().Unix()
-	at := func(used float64, ago int64) Usage {
-		return Usage{Updated: now - ago, Windows: []Window{{"", "5h", used, now + 3*3600}}}
-	}
 	u := Usage{}.add(Usage{Updated: now - 2000, Windows: []Window{{"", "week", 30, now + 9000}, {"", "5h", 20, now + 3*3600}}})
-	u = u.add(at(40, 1000)).add(at(60, 0))
-	if len(u.Windows) != 2 {
-		t.Errorf("a window the newer source leaves out was lost: %+v", u.Windows)
-	}
-	if left := u.lasts(now); left < 32*time.Minute || left > 34*time.Minute { // 40% in 2000 s, 40% to go
-		t.Errorf("holds for %v", left)
-	}
-	if left := u.add(at(61, 0)).lasts(now); left == 0 {
-		t.Error("no estimate after one more reading")
-	}
-	if u = u.add(at(5, 0)); u.lasts(now) != 0 || len(u.Trail) != 1 {
-		t.Errorf("the pace from before a reset was kept: %+v", u.Trail)
+	u = u.add(Usage{Updated: now, Windows: []Window{{"", "5h", 60, now + 3*3600}}})
+	if left, ok := u.left(now); len(u.Windows) != 2 || !ok || left != 40 {
+		t.Errorf("%v%% left of %+v", left, u.Windows)
 	}
 	if until, out := (Usage{Updated: now, Windows: []Window{{"", "5h", 100, now + 50}, {"", "week", 100, now + 500}}}).out(now); !out || until != now+500 {
 		t.Errorf("back at %d, want the later of the two", until-now)
@@ -412,95 +480,539 @@ func TestUsageOverTime(t *testing.T) {
 	if _, out := (Usage{Updated: now, Windows: []Window{{"", "5h", 100, now - 1}}}).out(now); out {
 		t.Error("a limit that has reset still counts")
 	}
+	two := Usage{Active: agyGemini, Updated: now, Windows: []Window{{agyGemini, "5h", 100, now + 9}, {agyOther, "5h", 20, now + 9}}}
+	if left, _ := two.left(now); left != 80 {
+		t.Errorf("%v%% left, want that of the models that still work", left)
+	}
 }
 
-// The status line and the cards must fit any window without breaking a line.
-func TestScreensFit(t *testing.T) {
-	home, run := t.TempDir(), t.TempDir()
-	t.Setenv("MODELBATON_HOME", home)
+func installed(t *testing.T, names ...string) {
 	bin := t.TempDir()
-	for _, tool := range tools {
-		write(t, bin+"/"+tool.Bin, "#!/bin/sh\n")
-		os.Chmod(bin+"/"+tool.Bin, 0o755)
+	for _, n := range names {
+		write(t, bin+"/"+n, "#!/bin/sh\n")
+		os.Chmod(bin+"/"+n, 0o755)
 	}
 	t.Setenv("PATH", bin)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("MODELBATON_HOME", t.TempDir())
+}
+
+// openTool is a host with a tool in front that has drawn nothing yet.
+func openTool(t *testing.T, tool *Tool, cols, rows int) *Host {
+	h := newHost(t.TempDir(), app, t.TempDir(), nil)
+	h.later = make(chan func(), 100)
+	h.tty.cols, h.tty.rows = cols, rows
+	h.kids = []*child{{tool: tool, vt: newVT(cols, h.tty.room()), in: make(chan []byte, 99), done: make(chan struct{}), started: time.Now()}}
+	h.front = h.kids[0]
+	return h
+}
+
+// The cards and the line at the bottom must fit any window.
+func TestScreensFit(t *testing.T) {
+	installed(t, "claude", "agy", "codex")
 	now := time.Now().Unix()
-	saveUsage(claude, Usage{Updated: now, Windows: []Window{{"", "5h", 93, now + 4000}, {"", "week", 28, now + 90000}, {"Fable", "week", 88, now + 90000}}})
+	saveUsage(claude, Usage{Updated: now, Windows: []Window{{"", "5h", 93, now + 4000}, {"", "week", 28, now + 90000}}})
 	saveUsage(antigravity, Usage{Updated: now, Active: agyGemini, Windows: []Window{{agyGemini, "5h", 100, now + 4000}, {agyOther, "week", 50, now + 90000}}})
 	saveUsage(codex, Usage{Updated: now, Windows: []Window{{"", "month", 100, now + 900000}}})
-	last := ""
-	for cols := 30; cols <= 160; cols++ {
-		os.WriteFile(filepath.Join(run, "cols"), []byte(fmt.Sprint(cols)), 0o600)
-		line := paintAll(statusLine(claude, run, loadUsage(claude), runWidth(run)))
-		if w := width(line); w > max(cols-4, 52) {
-			t.Errorf("at %d columns the status line takes %d: %s", cols, w, sgr.ReplaceAllString(line, ""))
-		}
-		if last = sgr.ReplaceAllString(line, ""); strings.Contains(last, app) && !strings.Contains(last, "● Codex") {
-			t.Errorf("at %d columns the name took the place of another tool: %s", cols, last)
-		}
-		if !strings.Contains(last, "93%") || !strings.Contains(last, "ctrl+] to hand off") {
-			t.Errorf("at %d columns the essentials are gone: %s", cols, last)
+	h := openTool(t, claude, 100, 40)
+	other := &child{tool: antigravity, vt: newVT(100, 39), steady: "blocked", started: time.Now()}
+	plain := func(s []span) string { return sgr.ReplaceAllString(paintAll(s), "") }
+	for h.tty.cols = 20; h.tty.cols <= 160; h.tty.cols++ {
+		h.kids = h.kids[:1]
+		alone := plain(h.foot())
+		h.kids = append(h.kids, other)
+		if l := plain(h.foot()); width(l) >= h.tty.cols || width(alone) >= h.tty.cols {
+			t.Errorf("at %d columns the line takes %d: %s", h.tty.cols, width(l), l)
+		} else if h.tty.cols >= 80 && !strings.Contains(l, "7% usage left  │  ● Antigravity needs you  │  ctrl + space + space to answer") {
+			t.Errorf("at %d columns something is missing: %s", h.tty.cols, l)
+		} else if h.tty.cols >= 40 && !strings.Contains(alone, "ctrl + space menu") {
+			t.Errorf("at %d columns the key is missing: %s", h.tty.cols, alone)
 		}
 	}
-	has(t, last, app, "until", "week 28%", "● Antigravity 50% used", "● Codex back")
-	h := newHost(run, "modelbaton", home, ctrl(']'), nil)
-	h.later = make(chan func(), 100)
-	m := &menu{head: "Claude Code has reached its limit. It is back at 02:00.", verb: "switch", leave: "stay", foot: "Switching stops it.",
-		notes: loadUsage(claude).lines(now, 76)}
-	m.make = func() (items []item) {
-		for _, tool := range tools {
-			it := h.entry(tool, "Continue in "+tool.Name)
-			it.review, it.text = true, func(bool) string { return "" }
-			items = append(items, it)
-		}
-		return items
+	h.tty.cols = 100
+	if l := plain(h.foot()); l != "  modelbaton  7% usage left  │  ● Antigravity needs you  │  ctrl + space + space to answer" {
+		t.Error(l)
 	}
-	m.items = m.make()
-	page := *m
-	page.open("Help", helpText())
-	for _, m := range []*menu{m, &page} {
-		for cols := 24; cols <= 130; cols += 3 {
-			for rows := 8; rows <= 50; rows += 3 {
-				card := m.card(cols, rows, "~/a/rather/long/folder/name/that/goes/on")
-				if len(card) > rows {
-					t.Fatalf("%d lines in %d rows", len(card), rows)
+	writeJSON(offerPath(claude), offer{Own: use{"big", "xhigh"}, Models: []model{
+		{ID: "big", Name: "Big 6", About: "For all the work that needs a lot of thinking", Levels: efforts}, {ID: "old", Name: "Big 5", More: true}, {ID: "small", Name: "Small 6"}}})
+	writeJSON(offerPath(antigravity), offer{Models: []model{{ID: "gemini-4-neon", Name: "Gemini Neon", Levels: efforts[2:5], Usual: "medium"}, {ID: "claude-big", Name: "Claude Big"}}})
+	var cards []*card
+	grab := func(open func()) { open(); cards = append(cards, h.card) }
+	grab(h.menu)
+	grab(func() { h.what(codex) })
+	grab(func() { h.models(cards[0], claude) })
+	grab(func() { h.kids = h.kids[:1]; h.models(cards[0], antigravity) })
+	grab(func() { h.kids = append(h.kids, other); h.what(antigravity) })
+	grab(func() { h.goBack(other) })
+	grab(func() { h.limit(h.front) })
+	grab(func() { h.settings(h.menu) })
+	grab(func() { h.welcome(nil) })
+	grab(h.home)
+	grab(func() {
+		h.tell("Codex closed right away", []string{"", strings.Repeat("a long line ", 20), strong(codex.Install)}, nil)
+	})
+	for i, c := range cards {
+		// Nothing is cut in a small window, except what a tool writes about its models.
+		lines, _ := c.draw(h.tty.theme, 66, 40)
+		if text := sgr.ReplaceAllString(strings.Join(lines, "\n"), ""); i != 2 && strings.Contains(strings.Replace(text, "│  …", "", 1), "…") {
+			t.Error(text)
+		}
+		for cols := 20; cols <= 130; cols += 5 {
+			for rows := 6; rows <= 50; rows += 4 {
+				lines, w := c.draw(h.tty.theme, cols, rows)
+				if len(lines) > rows || w > cols {
+					t.Fatalf("card %d takes %dx%d of %dx%d", i, w, len(lines), cols, rows)
 				}
-				for _, l := range card {
-					if width(l) > cols {
-						t.Fatalf("%d columns wide in %d: %q", width(l), cols, l)
+				for _, l := range lines {
+					if width(l) != w {
+						t.Fatalf("card %d at %d columns: %d wide, want %d: %q", i, cols, width(l), w, sgr.ReplaceAllString(l, ""))
 					}
 				}
-				if m.page == "" && cols >= 40 && rows > 14 && !strings.Contains(strings.Join(card, ""), "Codex") {
-					t.Fatalf("the last choice is missing at %dx%d", cols, rows)
-				}
 			}
 		}
 	}
-	two := Usage{Updated: now, Windows: []Window{{agyGemini, "5h", 100, now + 9}, {agyGemini, "week", 26, now + 9}, {agyOther, "5h", 78, now + 9}, {agyOther, "week", 50, now + 9}}}
-	for _, room := range []int{44, 52, 72} { // in windows of 52, 60 and 80 columns
-		for i, l := range two.lines(now, room) {
-			l = sgr.ReplaceAllString(l, "")
-			if want := []string{"26%", "50%"}[i]; width(l) > room || i == 0 && !strings.Contains(l, map[bool]string{true: " until " + clock(now+9), false: " full "}[room >= 50]) || !strings.HasSuffix(l, want) || room == 72 && strings.Count(l, "━")+strings.Count(l, "─") != 20 {
-				t.Errorf("limits in %d columns: %q", room, l)
+	// A window can become smaller than anything that is shown in it.
+	for h.tty.cols = 1; h.tty.cols < 24; h.tty.cols++ {
+		for h.tty.rows = 1; h.tty.rows < 13; h.tty.rows++ {
+			h.front.vt.resize(h.tty.cols, h.tty.room())
+			for _, c := range cards {
+				h.card, h.tty.over = c, nil
+				h.draw()
 			}
+			h.shut()
+			h.output(h.front, []byte("text \x1b[5;9Hmore\r\n\r\n\r\n"))
+			h.tty.b.Reset()
 		}
 	}
-	keys := func(cols int) string { return sgr.ReplaceAllString(m.footer(cols, 1)[0], "") }
-	has(t, keys(80), "p read the handoff", "? help", "esc stay")
-	for cols := 38; cols < 80; cols++ {
-		has(t, keys(cols), "enter switch", "esc stay")
-		lacks(t, keys(cols), "…")
+	last := &card{rows: func() []row {
+		return []row{{mark: "●", label: "Continue “A long name of the last session”", right: "just now"},
+			{head: "Start something new", mark: "●", label: "Codex", note: "GPT-6 · high", gauge: gauge(50, 10), right: "  50%"}}
+	}}
+	last.remake()
+	lines, _ := last.draw(h.tty.theme, 66, 40)
+	has(t, sgr.ReplaceAllString(strings.Join(lines, "\n"), ""), "●  Codex   GPT-6 · high ", "━━━━━─────  50%")
+	// The levels have room next to a long name.
+	last = &card{rows: func() []row { return []row{{mark: "✓", label: "A name of many words (Team)", right: "50%"}} },
+		scale: func() (string, []string, int) { return "Effort", efforts[2:7], 1 }}
+	last.remake()
+	lines, _ = last.draw(h.tty.theme, 56, 40)
+	has(t, sgr.ReplaceAllString(strings.Join(lines, "\n"), ""), "Effort    low  medium  high  xhigh  max ")
+	lines, _ = cards[0].draw(h.tty.theme, 100, 40)
+	text := sgr.ReplaceAllString(strings.Join(lines, "\n"), "")
+	has(t, text, "Choose a tool", "usage left  │", "●  Claude Code   you are here", "7%  │", "▌ ●  Antigravity   needs you", "50%  │", "●  Codex", "back on ", "Settings", "↑ ↓ move   enter choose   m model   esc close")
+}
+
+func TestChoosingAModel(t *testing.T) {
+	installed(t, "claude", "agy", "codex")
+	list := "Fetching…\ngemini-4-neon-high\tGemini Neon (High)\ngemini-4-neon-low\tGemini Neon (Low)\ngemini-4-neon-xhigh\tGemini Neon (XHigh)\n" +
+		"gemini-team-neon\tTeam (Neon)\ngemini-team\tTeam (Carbon)\nclaude-big-low\tClaude Big (Low)\n"
+	want := offer{Own: use{"gemini-4-neon", "low"}, Models: []model{{ID: "gemini-4-neon", Name: "Gemini Neon", Levels: []string{"low", "high", "xhigh"}, Usual: "medium"},
+		{ID: "gemini-team-neon", Name: "Team (Neon)"}, {ID: "gemini-team", Name: "Team (Carbon)"}, {ID: "claude-big", Name: "Claude Big", Levels: []string{"low"}, Usual: "medium"}}}
+	for _, own := range []string{"Gemini Neon (Low)", "gemini-4-neon-low"} {
+		if got, err := parseAgyModels(list, own); err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("%v %+v", err, got)
+		}
 	}
-	card := strings.Join(m.card(100, 40, "~/x"), "\n")
-	has(t, sgr.ReplaceAllString(card, ""), "Fable", "change its model", "used up · back", "Have it review the changes first")
+	if got, _ := parseAgyModels(list, "Team (Neon)"); got.Own != (use{"gemini-team-neon", ""}) {
+		t.Errorf("%+v", got.Own)
+	}
+	if _, err := parseAgyModels("Please sign in\n", ""); err == nil {
+		t.Error("no models, and no error")
+	}
+	neon := want.Models[0]
+	for in, out := range map[string]string{"low": "low", "medium": "low", "max": "xhigh", "none": "low", "": "low"} {
+		if got := neon.effort(in); got != out {
+			t.Errorf("%s: %s, want %s", in, got, out)
+		}
+	}
+	if got := (model{Levels: []string{"low", "high", "something new"}}).effort("max"); got != "high" {
+		t.Error(got)
+	}
+	if got := (model{Levels: efforts}).effort(""); got != "" {
+		t.Errorf("%q is chosen, but nobody chose it", got)
+	}
+	options := []string{"--verbose", "--model", "x", "-m=y", "-c", "model_reasoning_effort=low", "--effort=max", "-c", "model_provider=z", "-c"}
+	if got := strings.Join(withoutModel(options), " "); got != "--verbose -c model_provider=z -c" {
+		t.Error(got)
+	}
+	for own, options := range map[string]string{"high": "-m y", "low": "-m y -c model_reasoning_effort=\"high\"", "": "-m y -c model_reasoning_effort=\"high\""} {
+		if got := strings.Join(codex.Use(use{"y", "high"}, use{"x", own}), " "); got != options {
+			t.Errorf("own effort %q: %s", own, got)
+		}
+	}
+	said := &Session{User: []string{"build it"}}
+	for in, out := range map[*Tool][2]string{
+		claude:      {"-c|--verbose| build it |--resume|abc|--resume|--fork-session|--resume=x|--session-id|1|--add-dir|d", "--verbose|--add-dir|d"},
+		codex:       {"--search|resume|0199|build it|--last|-c|a=b|--image|x.png", "--search|-c|a=b"},
+		antigravity: {"--sandbox|--continue|--conversation|1|-i|build it|--mode|plan", "--sandbox|--mode|plan"},
+	} {
+		if got := strings.Join(in.again(strings.Split(out[0], "|"), said), "|"); got != out[1] {
+			t.Errorf("%s is opened again with %s", in.Name, got)
+		}
+	}
+	// A choice counts until the user changes the model in the tool itself.
+	h := openTool(t, claude, 100, 40)
+	o := want
+	writeJSON(offerPath(antigravity), o)
+	h.setModel(antigravity, use{"claude-big", "low"}, o.Own, func() {})
+	if got := h.with(antigravity); got != "Claude Big · low" || strings.Join(antigravity.Use(use{"claude-big", "low"}, o.Own), " ") != "--model claude-big-low" {
+		t.Error(got)
+	}
+	if h.usage(antigravity).Active != agyOther {
+		t.Error("its limits are those of another model")
+	}
+	if h.set = loadSettings(); h.with(antigravity) != "Claude Big · low" {
+		t.Error("the choice was not kept")
+	}
+	o.Own.Effort = "high"
+	writeJSON(offerPath(antigravity), o)
+	if got := h.with(antigravity); got != "Gemini Neon · high" {
+		t.Error(got)
+	}
+	// What a running tool says counts more, also for a model that is not in the list.
+	noteModel(h.run, claude, inUse{use{"claude-new-7", "high"}, "New 7"})
+	if got := h.with(claude); got != "New 7 · high" {
+		t.Error(got)
+	}
 }
 
 func TestToolThatIsNotInstalled(t *testing.T) {
-	t.Setenv("PATH", t.TempDir())
-	t.Setenv("HOME", t.TempDir())
-	h := newHost(t.TempDir(), "modelbaton", "/", ctrl(']'), nil)
-	it := h.entry(claude, "New session in Claude Code")
-	if !it.off || it.badge.text != "not installed" || !strings.Contains(it.lines[0], claude.Install) {
-		t.Errorf("%+v", it)
+	installed(t)
+	h := openTool(t, antigravity, 100, 40)
+	if _, text, usable := h.remains(claude, ""); usable || text != "not installed" {
+		t.Errorf("%q %v", text, usable)
+	}
+	h.choose(claude)
+	lines, _ := h.card.draw(h.tty.theme, 100, 40)
+	has(t, strings.Join(lines, "\n"), "Claude Code is not installed", claude.Install)
+}
+
+// arrives is what the tool in view has got.
+func arrives(h *Host) (all string) {
+	for len(h.front.in) > 0 {
+		all += string(<-h.front.in)
+	}
+	return all
+}
+
+func TestWhatTheUserTypes(t *testing.T) {
+	installed(t, "claude")
+	h := openTool(t, claude, 100, 40)
+	c := h.front
+	// Is there something in the tool's input line that has not been sent?
+	for _, p := range []struct {
+		state, in string
+		draft     bool
+	}{
+		{"idle", "hello", true}, {"idle", "hello\r", false}, {"idle", "hello\x1b[13u", false}, {"idle", "hello\x03", false}, {"idle", "hello\x1b[99;5u", false},
+		{"idle", "one\x1b[13;2u", true}, {"idle", "one\x1b[27;2;13~", true}, {"idle", "one\n", true}, {"idle", "one\\\r", true}, {"idle", "one\x1b\r", true},
+		{"idle", "one\\\rtwo\r", false}, {"idle", "\x1b[A\x1b[B", false},
+		{"idle", pasteStart + "one\rtwo\r" + pasteEnd, true}, {"blocked", "y", false}, {"blocked", "1\r", false}, {"blocked", pasteStart + "a reason" + pasteEnd, false},
+	} {
+		c.draft, c.state = false, p.state
+		if h.input([]byte(p.in)); c.draft != p.draft {
+			t.Errorf("%s: after %q unsent text: %v", p.state, p.in, c.draft)
+		}
+		if got := arrives(h); got != p.in {
+			t.Errorf("%q came as %q", p.in, got)
+		}
+	}
+	c.draft, c.state = true, "blocked" // it asks while the user has something typed
+	if h.input([]byte("1\r")); !c.draft {
+		t.Error("the answer to a question counts as sending the text")
+	}
+	arrives(h)
+	// The end of a paste can come in two parts.
+	for i := 1; i < len(pasteEnd); i++ {
+		h.input([]byte(pasteStart + "one\x1b[20 two" + pasteEnd[:i]))
+		if h.input([]byte(pasteEnd[i:] + "x")); h.pasting {
+			t.Fatalf("cut after %d: modelbaton is waiting for the end of the paste", i)
+		}
+		if got := arrives(h); got != pasteStart+"one\x1b[20 two"+pasteEnd+"x" {
+			t.Errorf("cut after %d: %q", i, got)
+		}
+	}
+	h.input([]byte("one\x1b[122;5u two\x1a")) // ctrl + z, with other keys
+	if got := arrives(h); got != "one two" {
+		t.Errorf("with ctrl + z: %q", got)
+	}
+	h.input([]byte("more\x00\x1b[B")) // the menu key, with other keys
+	if got := arrives(h); got != "more" || h.card == nil {
+		t.Errorf("with the menu key: %q, a card: %v", got, h.card != nil)
+	}
+	// While something is being opened, text waits for it. Other keys do nothing.
+	h.wait("Opening Claude Code", "One moment")
+	h.input([]byte("hel\r\x1b[Alo\x03"))
+	h.input([]byte(pasteStart + "p\r" + pasteEnd))
+	if h.visit(c); arrives(h) != "hello"+pasteStart+"p\r"+pasteEnd || !c.draft {
+		t.Error("what was typed in the meantime is not there")
+	}
+	h.wait("Opening Codex", "One moment")
+	h.input([]byte("text"))
+	h.failed(codex, "why")
+	if h.away(); arrives(h) != "" {
+		t.Error("text for a tool that did not open went to another one")
+	}
+	h.fell = time.Now() // another tool was here and has closed on ctrl + c
+	h.input([]byte{3})
+	h.input([]byte{3})
+	if got := arrives(h); got != "" {
+		t.Errorf("%q was for the tool before", got)
+	}
+}
+
+// When a limit has ended, the tool goes on, or modelbaton says so.
+func TestLimitHasEnded(t *testing.T) {
+	installed(t, "codex")
+	for _, p := range []struct{ tell, draft, goes bool }{{false, false, true}, {true, false, false}, {false, true, false}} {
+		h := openTool(t, codex, 100, 40)
+		c := h.front
+		h.set.Tell, c.draft, c.state, c.steady = p.tell, p.draft, "error", "error"
+		c.refused = &Limit{At: time.Now().Add(-10 * time.Second).UnixMilli()}
+		h.watch(c)
+		if got := arrives(h); got != "" || c.how() != atLimit {
+			t.Errorf("%+v: too early: %q, it %s", p, got, c.how())
+		}
+		c.refused.At -= 10000
+		h.watch(c)
+		if p.goes {
+			(<-h.later)()
+			if got := arrives(h); got != pasteStart+"go on"+pasteEnd+"\r" || c.how() != isOpen {
+				t.Errorf("%+v: it got %q and %s", p, got, c.how())
+			}
+			continue
+		}
+		if got := arrives(h); got != "" || !strings.Contains(h.line(), "Codex is back") {
+			t.Errorf("%+v: it got %q, and the line is %q", p, got, h.line())
+		}
+		h.input([]byte("go on\r"))
+		if strings.Contains(h.line(), "is back") {
+			t.Errorf("%+v: the line is still %q", p, h.line())
+		}
+	}
+}
+
+// A card that opens by itself while someone types does not take their keys.
+func TestTypingWhenACardOpens(t *testing.T) {
+	installed(t, "codex")
+	h := openTool(t, codex, 100, 40)
+	h.limit(h.front)
+	c := h.card
+	for _, in := range []string{"wait", " a moment", pasteStart + "for this" + pasteEnd} {
+		h.input([]byte(in))
+		if got := arrives(h); got != in || h.card != c {
+			t.Errorf("%q: the tool got %q, the card is still there: %v", in, got, h.card == c)
+		}
+	}
+	h.input([]byte{0}) // they ask for the menu that has just opened
+	if h.freshen(); h.card != c || !strings.Contains(c.sub[0], "Only text that you have not sent is lost") {
+		t.Errorf("the card is still there: %v, and says %q", h.card == c, c.sub)
+	}
+	c.opened = time.Now().Add(-time.Second)
+	if h.input([]byte{0}); h.card != nil {
+		t.Error("after a pause the key does not close it")
+	}
+}
+
+// Someone chooses on a card and types on at once, all in one read.
+func TestTypingAfterAChoice(t *testing.T) {
+	installed(t, "codex")
+	h := openTool(t, codex, 100, 40)
+	other := &card{title: "another"}
+	for _, p := range []struct {
+		to       func()
+		in, gets string
+		early    string
+	}{
+		{h.shut, "\rstill here\r", "still here\r", ""},
+		{h.shut, "\rhi", "hi", ""},
+		{h.shut, "one\rtwo three four", "", ""}, // pasted, and nothing says so
+		{func() { h.open(other) }, "\rstill here\r", "", ""},
+		{func() { h.card = &card{wait: true} }, "\rstill here\r", "", "still here"},
+	} {
+		chosen := false
+		h.open(&card{close: h.shut, rows: func() []row { return []row{{label: "it", pick: func() { chosen = true; p.to() }}} }})
+		h.input([]byte(p.in))
+		if got := arrives(h); got != p.gets || string(h.early) != p.early || chosen != (p.in[0] == '\r') {
+			t.Errorf("%q: the tool got %q, it waits with %q, chosen: %v", p.in, got, h.early, chosen)
+		}
+		h.card, h.early = nil, nil
+	}
+}
+
+func TestWhatAToolReports(t *testing.T) {
+	installed(t, "codex")
+	h := openTool(t, codex, 100, 40)
+	c := h.front
+	for _, p := range [][2]string{{"state=blocked:id=startup/trust", "blocked"}, {"state=working:id=other", "blocked"}, {"state=clear:id=startup/trust", ""}, {"state=idle", "idle"},
+		{"state=working:app=codex:title=eA==", "working"}, {"state=blocked:id=helper", "blocked"}, {"state=working:id=helper", "working"}, {"state=blocked:id=helper", "blocked"},
+		{"state=done", "done"}, {"state=new", "done"}, {"?", "done"}, {"state=clear", ""}} {
+		if h.output(c, []byte("\x1b]7501;"+p[0]+"\x1b\\")); c.state != p[1] {
+			t.Errorf("after %s its state is %q, want %q", p[0], c.state, p[1])
+		}
+	}
+	// A tool that sets the terminal back does not take modelbaton's line with it.
+	user := newVT(100, 40)
+	see := func() string { user.write(h.tty.b.Bytes(), nil); h.tty.b.Reset(); return user.text(user.on) }
+	c.fresh = false
+	h.look()
+	h.output(c, []byte("\x1b[?2004hone"))
+	see()
+	h.output(c, []byte("\x1bc\x1b[?2004htwo"))
+	if text := see(); !strings.HasPrefix(text, "two\n") || !strings.Contains(text, "ctrl + space") || !user.mode(2004) {
+		t.Errorf("after a reset the user sees %q, paste marks: %v", text, user.mode(2004))
+	}
+	h.kids = nil
+	h.stopAll(1)
+	if _, err := h.spawn(codex, nil); err == nil {
+		t.Error("a tool was opened while everything closes")
+	}
+}
+
+// What a program prints, and how the screen looks after it.
+func TestVT(t *testing.T) {
+	for in, want := range map[string]string{
+		"one\r\ntwo":                       "one\ntwo",
+		"0123456789ab":                     "0123456789\nab",
+		"0123456789\rX":                    "X123456789",
+		"abc\x1b[2DX\x1b[1;1HY":            "YXc",
+		"a\tb\x1b[Zc\x1b[2Zd":              "d       c",
+		"1\r\n2\r\n3\r\n4\r\n5":            "2\n3\n4\n5",
+		"1\r\n2\r\n3\x1b[2;3r\x1b[3;1H\nx": "1\n3\nx",
+		"1\r\n2\r\n3\x1b[1;1H\x1bMx":       "x\n1\n2\n3",
+		"1\r\n2\r\n3\x1b[2;1H\x1b[Lx":      "1\nx\n2\n3",
+		"1\r\n2\r\n3\x1b[2;1H\x1b[M":       "1\n3",
+		"1\r\n2\r\n3\x1b[S":                "2\n3",
+		"1\r\n2\x1b[T":                     "\n1\n2",
+		"abcdef\x1b[1;2H\x1b[2P":           "adef",
+		"abcdef\x1b[1;2H\x1b[2@":           "a  bcdef",
+		"abcdef\x1b[1;2H\x1b[2X":           "a  def",
+		"abcdef\x1b[1;3H\x1b[1K":           "   def",
+		"a\r\nb\r\nc\x1b[2;1H\x1b[J":       "a",
+		"a\r\nb\r\nc\x1b[2;1H\x1b[1J":      "\n\nc",
+		"x\x1b[3b":                         "xxxx",
+		"漢字ab\x1b[1;2Hx":                   " x字ab",
+		"012345678漢":                       "012345678\n漢",
+		"e\u0301✅👍🏽👨‍👩‍👧x":                 "e\u0301✅👍🏽👨‍👩‍👧x",
+		"a\x1b7\x1b[3;3Hb\x1b8c":           "ac\n\n  b",
+		"main\x1b[?1049halt\x1b[?1049l!":   "main!",
+		"main\x1b[?1049halt":               "    alt",
+		"a\x1b]0;title\x07b\x1b]8;;http://x\x1b\\c\x1b]8;;\x1b\\": "abc",
+		"a\x1b[?2026h\x1b[>5u\x1b[1;31mb\x1b(Bc":                  "abc",
+		"a\x1bPq#0;1;2\x1b\\b\x1b_Gx\x1b\\c":                      "abc",
+		"ab\x1bcz":                                                "z",
+	} {
+		for _, step := range []int{1000, 1, 3} { // also when it comes in small pieces
+			v := newVT(10, 4)
+			for i := 0; i < len(in); i += step {
+				v.write([]byte(in[i:min(i+step, len(in))]), nil)
+			}
+			if got := v.text(v.on); got != want {
+				t.Errorf("%q in pieces of %d:\n%q, want\n%q", in, step, got, want)
+			}
+		}
+	}
+	v := newVT(10, 2)
+	v.write([]byte("\x1b[1;4;38;5;208;48:2::1:2:3mx\x1b[22;39my\x1b[7;91;100mz\x1b[0m"), nil)
+	for i, want := range []pen{{208 | indexed, 0x010203 | direct, 0, thick | 1<<8}, {0, 0x010203 | direct, 0, 1 << 8}, {9 | indexed, 8 | indexed, 0, 1<<8 | reverse}} {
+		if got := v.grid[0][0][i].pen; got != want {
+			t.Errorf("character %d: %+v, want %+v", i, got, want)
+		}
+		again := pen{}
+		again.sgr(strings.TrimSuffix(strings.TrimPrefix(want.code(), "\x1b["), "m"))
+		if again != want {
+			t.Errorf("%+v written and read is %+v", want, again)
+		}
+	}
+	v = newVT(10, 3)
+	v.hide()
+	v.write([]byte("1\r\n2\r\n3\r\n4\r\n5"), nil)
+	if len(v.gone) != 2 || v.gone[0][0].text != "1" || v.gone[1][0].text != "2" {
+		t.Errorf("lines that went up: %v", v.gone)
+	}
+	v.resize(4, 2)
+	if v.text(0) != "4\n5" || len(v.gone) != 3 || v.y != 1 {
+		t.Errorf("after a resize: %q, %d went up, cursor in line %d", v.text(0), len(v.gone), v.y)
+	}
+}
+
+func shown(c cell) string { return pick(c.text == "" && c.wide == 1, " ", c.text) }
+
+// Whatever a tool prints, the user sees exactly its screen, and modelbaton's line
+// stays under it.
+func TestToolsScreenAndTheLineUnderIt(t *testing.T) {
+	const cols, rows = 24, 11
+	parts := []string{"hello ", "漢字", "✅", "e\u0301", "\r\n", "\n", "\r", "\t", "\b", "x\x1b[7b", "\x1b[A", "\x1b[3B", "\x1b[99B", "\x1b[2C", "\x1b[2D", "\x1b[E", "\x1b[2F", "\x1b[7G", "\x1b[Z",
+		"\x1b[H", "\x1b[3;5H", "\x1b[10;1H", "\x1b[11;1H", "\x1b[99;99H", "\x1b[99d", "\x1b[J", "\x1b[1J", "\x1b[2J", "\x1b[K", "\x1b[1K", "\x1b[2K", "\x1b[2L", "\x1b[2M", "\x1b[2S", "\x1b[2T", "\x1b[2@", "\x1b[2P", "\x1b[2X",
+		"\x1b[2;6r", "\x1b[3r", "\x1b[r", "\x1b[1;99r", "\x1bM", "\x1bD", "\x1bE", "\x1b7", "\x1b8", "\x1b[1m", "\x1b[2;3;4:3m", "\x1b[38;5;99;44m", "\x1b[48;2;1;2;3m", "\x1b[7m", "\x1b[m",
+		"\x1b[?25l", "\x1b[?25h", "\x1b[?2026h", "\x1b[?2026l", "\x1b[?1000;1006h", "\x1b[?1000l", "\x1b[?2004h", "\x1b[>5u", "\x1b[<u", "\x1b[=3;1u", "\x1b[>4;2m", "\x1b[>4m", "\x1b[4 q", "\x1b]0;title\x07",
+		"\x1b]8;;http://x\x1b\\", "\x1b]8;;\x1b\\", "\x1b[!p", "a long line that goes over the end of the row ", "\x1b[?1049h", "\x1b[?1049l", "\x1bc", "\x1b[?6h", "\x1b[?6l", "\x1b[?7l", "\x1b[?7h"}
+	r := rand.New(rand.NewPCG(1, 2))
+	for round := range 400 {
+		d := &display{modes: map[int]bool{}, cols: cols, rows: rows}
+		c := &child{vt: newVT(cols, d.room())}
+		user := newVT(cols, rows)
+		foot, did := "the line", ""
+		sync := func(what string) {
+			t.Helper()
+			did += what
+			wrote := d.b.String()
+			user.write(d.b.Bytes(), nil)
+			d.b.Reset()
+			v := c.vt
+			for y, l := range v.grid[v.on] {
+				for x, want := range l {
+					got := user.grid[user.on][y][x]
+					if shown(got) != shown(want) || got.pen != want.pen || user.links[got.link] != v.links[want.link] {
+						t.Fatalf("round %d, line %d column %d: the user sees %+v, the tool has %+v, after %q. For the last of it modelbaton printed %q", round, y+1, x+1, got, want, did, wrote)
+					}
+				}
+			}
+			line := ""
+			for _, c := range user.grid[user.on][rows-1] {
+				line += shown(c)
+			}
+			if strings.TrimRight(line, " ") != foot || user.on != v.on {
+				t.Fatalf("round %d: the line reads %q, after %q", round, line, did)
+			}
+			if user.x != v.x || user.y != v.y || user.wrap != v.wrap || user.pen != v.pen || user.mode(25) != v.mode(25) || user.flags() != v.flags() || user.otherKeys != v.otherKeys || user.mode(1000) != v.mode(1000) || user.shape != v.shape && v.shape+user.shape != "0" {
+				t.Fatalf("round %d: the cursor is at %d,%d %v, the tool has it at %d,%d %v; %v %v; keys %d %d, after %q. For the last of it modelbaton printed %q", round, user.y, user.x, user.wrap, v.y, v.x, v.wrap, user.pen, v.pen, user.flags(), v.flags(), did, wrote)
+			}
+		}
+		d.show(c, foot)
+		sync("")
+		for range 400 {
+			switch r.IntN(20) {
+			case 0:
+				foot = "line " + strconv.Itoa(r.IntN(100))
+				d.under(c.vt, foot)
+				sync("<line>")
+			case 1: // a card comes and goes while the tool goes on
+				c.vt.hide()
+				d.lay(c.vt, []string{"card"}, 4, nil)
+				p := parts[r.IntN(len(parts))]
+				c.vt.write([]byte(p), nil)
+				d.lay(c.vt, []string{"card", "more"}, 4, nil)
+				user.write(d.b.Bytes(), nil)
+				d.b.Reset()
+				if text := user.text(user.on); !strings.Contains(text, "card") || !strings.Contains(text, "more") {
+					t.Fatalf("no card on the screen: %q", text)
+				}
+				d.show(c, foot)
+				sync("<card " + p + ">")
+			default:
+				p := parts[r.IntN(len(parts))]
+				on := c.vt.on
+				c.vt.write([]byte(p), func(k token) {
+					if c.vt.on != on || k.kind == 'c' {
+						on = c.vt.on
+						d.show(c, foot)
+						return
+					}
+					d.pass(c.vt, k)
+				})
+				sync(p)
+			}
+		}
 	}
 }

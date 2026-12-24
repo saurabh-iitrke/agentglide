@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -10,7 +11,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -19,19 +19,40 @@ import (
 	"golang.org/x/term"
 )
 
-// child is one running tool in its own pseudo-terminal.
+// child is one open tool in its own pseudo-terminal, with the screen it draws on.
 type child struct {
 	tool    *Tool
 	login   bool // it is the tool's sign-in command, not the tool itself
 	cmd     *exec.Cmd
 	pty     *os.File
-	out     chan []byte
 	in      chan []byte
 	done    chan struct{}
 	started time.Time
-	alt     bool   // it is drawing on the alternate screen
-	hidden  bool   // it has hidden the cursor
-	tail    []byte // end of the last output, for sequences split across reads
+	vt      *vt
+	fresh   bool // it has not been shown yet
+	waiting bool // it has just gone to the main screen, which may be to end there
+	eof     bool
+	ended   bool
+	then    func()     // modelbaton is stopping it: what to do after that
+	signed  func(bool) // after a sign-in; true when the user goes back without one
+
+	job            // what it is working on
+	mail    mail   // the last message for it, until it has arrived
+	state   string // idle, working, blocked, done or error, as the tool reports it
+	said    string // the same without its parts
+	asking  string // the part that waits for an answer, such as the question at its start
+	changed time.Time
+	seen    bool   // the user was looking when it changed
+	worked  bool   // it has worked since steady was set
+	steady  string // the same, once it has lasted a moment
+	news    bool   // it is done, and the user has not seen that yet
+	refused *Limit // it has reached its limit in the middle of something
+	back    bool   // that limit has ended, and it waits for the user
+	visited int    // the higher, the later the user was there
+	note    string // what it has known from the start
+	extra   []string
+	draft   bool // something is typed that has not been sent
+	slash   bool // it ends with a \, which makes enter a new line
 }
 
 func (c *child) write(b []byte) {
@@ -41,399 +62,663 @@ func (c *child) write(b []byte) {
 	}
 }
 
-var screenMode = regexp.MustCompile(`\x1b\[\?(1049|25)([hl])`)
-
-// track notes which screen the tool draws on and whether its cursor shows.
-func (c *child) track(b []byte) {
-	seen := append(c.tail, b...)
-	for _, m := range screenMode.FindAllSubmatch(seen, -1) {
-		if on := m[2][0] == 'h'; string(m[1]) == "25" {
-			c.hidden = !on
-		} else {
-			c.alt = on
+// send passes on what the user has typed. When the tool has asked something, that
+// is the answer. Otherwise it is text, until they send it.
+func (c *child) send(b []byte) {
+	for rest := b; len(rest) > 0 && c.state != "blocked"; {
+		t, more, ok := next(rest)
+		if !ok {
+			break
 		}
+		switch enter := t.raw[0] != '\n' && readKey(t.raw) == keyEnter; { // with shift, or as ctrl + j, it is a new line
+		case t.kind == 0:
+			c.draft, c.slash = true, bytes.HasSuffix(t.raw, []byte{'\\'})
+		case enter && c.slash:
+			c.slash = false
+		case enter || ctrlC.press(t.raw):
+			c.draft, c.mail.typed, c.back = false, false, false
+			if enter && c.state == "" { // it does not say when it goes on
+				c.refused = nil
+			}
+		}
+		rest = more
 	}
-	c.tail = slices.Clone(seen[max(0, len(seen)-7):])
+	c.write(b)
 }
 
-// Host runs the tools one after another in this terminal and shows modelbaton's
-// own screens over them. Everything in it belongs to the loop in Run.
+// Host runs the tools side by side in this terminal, one of them in view.
+// Everything in it belongs to the loop in Run.
 type Host struct {
 	run, self, cwd string
 	key            Hotkey
+	set            settings
 	extra          []string // options for the first tool, from the command line
+	tty            *display
 
-	cur   *child    // nil while there is only a screen of modelbaton's
-	since time.Time // from when the current tool's session counts
-	text  string    // the handoff it was opened with, until it has arrived
-	legs  []leg     // what the tools did before it, oldest first
+	kids   []*child
+	front  *child // the one in view; nil while there is only a card
+	turn   int    // counts the visits
+	card   *card
+	drawn  time.Time // when the card was last drawn
+	stale  bool      // the tool behind it has drawn something since
+	notice []span    // something to say in the line at the bottom
+	until  time.Time // for how long
 
-	menu    *menu
-	shown   []string // what modelbaton last drew
-	card    bool     // modelbaton's screen is up, on an alternate screen it entered
-	held    []byte   // the tool's output while modelbaton's screen covers it
-	marker  string   // a line to print above the next tool
-	after   func()   // what to do once the sign-in command has ended
+	asks    []ask  // questions of tools to the terminal, not answered yet
+	split   []byte // the start of a sequence whose end has not arrived
 	pasting bool
+	focused bool
+	hello   func() // what to begin with, once the terminal has introduced itself
+	early   []byte // typed before that, or while a tool is being opened
 
 	ctx       context.Context // ends with this run
 	asking    map[*Tool]bool  // limits being read
+	askAgain  map[*Tool]bool  // and to be read once more after that
+	scouting  map[*Tool]bool  // models being read
 	signedOut map[*Tool]bool  // as the tool itself says
 	told      map[*Tool]int64 // the last refusal shown
 	spent     map[*Tool]bool  // had run out when last seen
+	back      map[*Tool]bool  // has room again, and has not been opened since
 	keys      chan []byte
-	later     chan func() // results of work done outside the loop
+	later     chan func() // all that happens outside the loop comes in here
 	ticks     int
 	over      bool
+	ending    bool      // everything is being closed
+	fell      time.Time // when the tool in view closed and another took its place
 	code      int
+	last      *child   // the one that was open to the end
+	parting   []string // what to print when all is closed
 }
 
-func newHost(run, self, cwd string, key Hotkey, extra []string) *Host {
-	return &Host{run: run, self: self, cwd: cwd, key: key, extra: extra, ctx: context.Background(),
-		asking: map[*Tool]bool{}, signedOut: map[*Tool]bool{}, told: map[*Tool]int64{}, spent: map[*Tool]bool{},
-		keys: make(chan []byte, 64), later: make(chan func(), 16)}
+// ask is a question to the terminal that a tool, or modelbaton, waits for.
+type ask struct {
+	from *child
+	kind string // what the answer looks like
+	at   time.Time
 }
 
-// Leaves the terminal as a tool should have left it: mouse, paste, focus and
-// theme reporting off, keyboard protocols reset, cursor on.
-const resetTerminal = "\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[?2004l\x1b[?2031l\x1b[?2026l\x1b[<9u\x1b[>4;0m\x1b[?25h\x1b[0m\x1b[0 q"
+func newHost(run, self, cwd string, extra []string) *Host {
+	h := &Host{run: run, self: self, cwd: cwd, set: loadSettings(), extra: extra, ctx: context.Background(), focused: true,
+		asking: map[*Tool]bool{}, askAgain: map[*Tool]bool{}, scouting: map[*Tool]bool{}, signedOut: map[*Tool]bool{}, told: map[*Tool]int64{}, spent: map[*Tool]bool{}, back: map[*Tool]bool{},
+		keys: make(chan []byte, 64), later: make(chan func(), 64),
+		tty: &display{modes: map[int]bool{}, theme: theme{deep: deepColour()}}}
+	h.key, _ = h.set.hotkey()
+	return h
+}
 
-func (h *Host) spawn(t *Tool, args []string) error {
+func (h *Host) kid(t *Tool) *child {
+	for _, c := range h.kids {
+		if c.tool == t && !c.login && c.then == nil {
+			return c
+		}
+	}
+	return nil
+}
+
+func lastPath() string        { return filepath.Join(appHome(), "last.json") }
+func exists(path string) bool { _, err := os.Stat(path); return err == nil }
+
+func (h *Host) usage(t *Tool) Usage {
+	u := usageIn(h.run, t)
+	if t == antigravity { // which of its limits count depends on the model
+		if m, _, ok := h.uses(t); ok {
+			u.Active = agyGroup(m.ID)
+		}
+	}
+	return u
+}
+
+func (h *Host) standing(t *Tool) standing {
+	return stand(h.run, t, h.usage(t), time.Now().Unix())
+}
+
+// after calls f in the loop, but not before this much time has passed.
+func (h *Host) after(d time.Duration, f func()) { time.AfterFunc(d, func() { h.later <- f }) }
+
+// work does something slow outside the loop.
+func (h *Host) work(f func() string, then func(string)) {
+	go func() { s := f(); h.later <- func() { then(s) } }()
+}
+
+func (h *Host) quit(code int) { h.over, h.code = true, code }
+
+func (h *Host) size() *pty.Winsize {
+	size, err := pty.GetsizeFull(os.Stdin)
+	if err != nil || size.Cols == 0 || size.Rows == 0 {
+		size = &pty.Winsize{Rows: 24, Cols: 80}
+	}
+	h.tty.cols, h.tty.rows = int(size.Cols), int(size.Rows)
+	size.Y = uint16(int(size.Y) * h.tty.room() / h.tty.rows)
+	size.Rows = uint16(h.tty.room())
+	return size
+}
+
+// spawn starts a program for a tool. Nothing of it is in view yet.
+func (h *Host) spawn(t *Tool, args []string) (*child, error) {
+	if h.ending {
+		return nil, errors.New(app + " is closing")
+	}
 	path := t.path()
 	if path == "" {
-		return fmt.Errorf("%s is not installed. To install it:\n  %s", t.Name, t.Install)
+		return nil, fmt.Errorf("%s is not installed. To install it:\n  %s", t.Name, t.Install)
 	}
 	cmd := exec.Command(path, args...)
 	cmd.Dir = h.cwd
 	cmd.Env = append(os.Environ(), strings.ToUpper(app)+"_RUN="+h.run)
-	size, err := pty.GetsizeFull(os.Stdin)
+	started := time.Now() // before it can do anything, such as reach its limit
+	f, err := pty.StartWithSize(cmd, h.size())
 	if err != nil {
-		return err
+		return nil, err
 	}
-	f, err := pty.StartWithSize(cmd, size)
-	if err != nil {
-		return err
-	}
-	c := &child{tool: t, cmd: cmd, pty: f, out: make(chan []byte, 64), in: make(chan []byte, 256),
-		done: make(chan struct{}), started: time.Now()}
+	c := &child{tool: t, cmd: cmd, pty: f, in: make(chan []byte, 256), done: make(chan struct{}),
+		started: started, vt: newVT(h.tty.cols, h.tty.room()), fresh: true}
+	c.vt.hide()
 	go func() {
-		defer close(c.out)
 		for {
 			b := make([]byte, 32<<10)
 			n, err := f.Read(b)
 			if n > 0 {
-				c.out <- b[:n]
+				h.later <- func() { h.output(c, b[:n]) }
 			}
 			if err != nil {
+				h.later <- func() { c.eof = true; h.close(c) }
 				return
 			}
 		}
 	}()
 	// A separate writer, so a large paste cannot block while the tool is itself
 	// waiting for its output to be read.
+	out := make(chan []byte)
 	go func() {
 		for {
 			select {
-			case b := <-c.in:
+			case b := <-out:
 				f.Write(b)
 			case <-c.done:
 				return
 			}
 		}
 	}()
-	go func() { cmd.Wait(); close(c.done) }()
-	h.cur = c
-	return nil
-}
-
-// open starts a tool. text is the handoff among its arguments, if there is one.
-func (h *Host) open(t *Tool, args []string, text string) error {
-	os.Remove(limitPath(h.run, t))
-	os.Remove(h.waiting())
-	args = append(append(t.Flags(h.self, h.run), h.extra...), args...)
-	if err := h.spawn(t, args); err != nil {
-		return err
-	}
-	h.extra, h.text, h.since = nil, text, time.Time{}
-	if n := len(h.legs); n > 0 {
-		h.since = h.legs[n-1].when.until
-	}
-	writeJSON(lastPath(), t.ID)
-	return nil
-}
-
-func lastPath() string          { return filepath.Join(appHome(), "last.json") }
-func (h *Host) waiting() string { return filepath.Join(h.run, "waiting") }
-func (h *Host) hold(b []byte)   { h.held = trim(append(h.held, b...)) }
-func (h *Host) running() bool   { return h.cur != nil && !h.cur.login }
-func (h *Host) print(s string)  { os.Stdout.WriteString(s) }
-func switchedPath() string      { return filepath.Join(appHome(), "switched") }
-func (h *Host) size() (c, r int) {
-	c, r, _ = term.GetSize(int(os.Stdout.Fd()))
-	return max(c, 20), max(r, 6)
-}
-func (h *Host) where() string       { return tilde(h.cwd) }
-func (h *Host) usage(t *Tool) Usage { return usageIn(h.run, t) }
-func exists(path string) bool       { _, err := os.Stat(path); return err == nil }
-func (h *Host) fail(err error)      { h.settle(); h.showSwitch(err.Error()) }
-func (h *Host) quit(code int)       { h.over, h.code = true, code }
-func (h *Host) noteSize(cols int) {
-	os.WriteFile(filepath.Join(h.run, "cols"), []byte(strconv.Itoa(cols)), 0o600)
-}
-
-const maxHeld = 4 << 20
-
-// trim keeps the output of a tool that works for hours behind an open menu from
-// growing without end. It cuts at a line.
-func trim(b []byte) []byte {
-	if len(b) <= maxHeld {
-		return b
-	}
-	b = b[len(b)-maxHeld/4:]
-	if i := slices.Index(b, '\n'); i >= 0 {
-		b = b[i+1:]
-	}
-	return slices.Clone(b)
-}
-
-// stop ends the current tool. Its last output is held for settle.
-func (h *Host) stop() {
-	c := h.cur
-	keys := c.tool.QuitKeys && !c.login
-	if keys {
-		c.write([]byte{3})
-	} else {
-		c.cmd.Process.Signal(syscall.SIGTERM)
-	}
-	again := time.NewTicker(350 * time.Millisecond)
-	defer again.Stop()
-	hard, kill := time.After(4*time.Second), time.After(6*time.Second)
-	out := c.out
-	for {
-		select {
-		case b, ok := <-out:
-			if !ok {
-				out = nil
-				continue
+	// What the tool has not taken yet waits here, so that the loop never has to.
+	go func() {
+		var queue [][]byte
+		for {
+			var next chan []byte
+			var first []byte
+			if len(queue) > 0 {
+				next, first = out, queue[0]
 			}
-			h.hold(b)
-		case <-c.done:
-			return
-		case <-again.C:
-			if keys {
-				c.write([]byte{3}) // the first ones only stop what it is doing
-			}
-		case <-hard:
-			c.cmd.Process.Signal(syscall.SIGTERM)
-		case <-kill:
-			c.cmd.Process.Kill()
-		}
-	}
-}
-
-// settle leaves the screen as the tool that has ended left it, with its last
-// output, and puts right what it left switched on. No tool is open after it.
-func (h *Host) settle() {
-	c := h.cur
-	if c == nil {
-		return
-	}
-	for quiet := time.After(200 * time.Millisecond); c.out != nil; {
-		select {
-		case b, ok := <-c.out:
-			if !ok {
-				c.out = nil
-				break
-			}
-			h.hold(b)
-		case <-quiet: // something it started still holds the terminal open
-			go func(out chan []byte) {
-				for range out {
-				}
-			}(c.out)
-			c.out = nil
-		}
-	}
-	c.pty.Close()
-	s := "\x1b[?2026l"
-	if h.card {
-		s += "\x1b[?1049l"
-	}
-	c.track(h.held)
-	s += string(h.held)
-	if c.alt {
-		s += resetTerminal + "\x1b[?1049l"
-	}
-	h.print(s + resetTerminal)
-	h.card, h.held, h.cur = false, nil, nil
-}
-
-// cover puts a screen of modelbaton's over whatever is there.
-func (h *Host) cover(lines []string) {
-	h.shown = lines
-	var b strings.Builder
-	b.WriteString("\x1b[?2026l\x1b[?2026h") // end the tool's update, then draw in one go
-	if !h.card && (h.cur == nil || !h.cur.alt) {
-		b.WriteString("\x1b[?1049h")
-		h.card = true
-	}
-	b.WriteString("\x1b[0m\x1b[?25l\x1b[H")
-	for i, l := range lines {
-		if i > 0 {
-			b.WriteString("\r\n")
-		}
-		b.WriteString("\x1b[2K" + l)
-	}
-	b.WriteString("\x1b[J\x1b[?2026l")
-	h.print(b.String())
-}
-
-// uncover takes modelbaton's screen away and lets the tool go on where it was.
-func (h *Host) uncover() {
-	c, cut := h.cur, len(h.held) > maxHeld/4
-	h.menu = nil
-	s := "\x1b[2J\x1b[H"
-	if h.card {
-		s = "\x1b[?1049l"
-	}
-	c.track(h.held)
-	s += string(h.held)
-	if !c.hidden {
-		s += "\x1b[?25h"
-	}
-	h.print(s)
-	h.card, h.held = false, nil
-	if c.alt || cut {
-		h.redraw()
-	}
-}
-
-// redraw makes a tool paint itself again, by a change of size and back.
-func (h *Host) redraw() {
-	size, err := pty.GetsizeFull(os.Stdin)
-	if err != nil {
-		return
-	}
-	small := *size
-	if small.Rows > 2 {
-		small.Rows--
-	}
-	f := h.cur.pty
-	pty.Setsize(f, &small)
-	time.AfterFunc(60*time.Millisecond, func() { pty.InheritSize(os.Stdin, f) })
-}
-
-func (h *Host) session(t *Tool) (ref SessionRef, ok bool) {
-	ok = readJSON(sessionPath(h.run, t), &ref) && exists(ref.Transcript)
-	return ref, ok
-}
-
-// record is all the work so far, including the tool that is open now.
-func (h *Host) record() []leg {
-	legs := slices.Clone(h.legs)
-	if h.running() {
-		if ref, ok := h.session(h.cur.tool); ok {
-			legs = append(legs, leg{tool: h.cur.tool, ref: ref, when: period{since: h.since}})
-		}
-	}
-	return legs
-}
-
-// enter goes to a tool: it stops the one that is open, writes the handoff and
-// opens t with it.
-func (h *Host) enter(t *Tool, review bool) {
-	h.menu = nil
-	title, done := "Opening "+t.Name, []string(nil)
-	from := ""
-	if h.running() {
-		from = h.cur.tool.Name
-	} else if n := len(h.legs); n > 0 && h.legs[n-1].tool != t {
-		from = h.legs[n-1].tool.Name
-	}
-	if from != "" {
-		title = from + " → " + t.Name
-	}
-	step := func(doing string) {
-		cols, rows := h.size()
-		h.cover(progress(title, done, doing, t, cols, rows, h.where()))
-	}
-	n := len(h.legs)
-	if c := h.cur; c != nil {
-		step("Stopping " + c.tool.Name)
-		h.stop()
-		h.legs = h.record()
-		h.spent[c.tool] = stand(h.run, c.tool, h.usage(c.tool), time.Now().Unix()).state == spentState
-		h.settle()
-		h.dropInput()
-		done = append(done, "Stopped "+c.tool.Name)
-	}
-	text, args := "", t.Open("")
-	if len(h.legs) > 0 {
-		step("Saving the state of your files")
-		tree := Snapshot(h.cwd)
-		if last := &h.legs[len(h.legs)-1]; last.tree == "" {
-			last.tree = tree
-			if len(h.legs) > n {
-				last.when.until = time.Now()
-			}
-		}
-		done = append(done, "Saved the state of your files")
-		step("Writing the handoff")
-		if text, args = handoff(h.legs, tree, t, h.cwd, review); text != "" {
-			done = append(done, "Wrote the handoff")
-			out, known := h.signedOut[t]
-			if !known {
-				step("Checking that you are signed in")
-				yes, sure := t.signedIn(h.ctx)
-				out = sure && !yes
-			}
-			if out {
-				h.signIn(t, review)
+			select {
+			case b := <-c.in:
+				queue = append(queue, b)
+			case next <- first:
+				queue = queue[1:]
+			case <-c.done:
 				return
 			}
 		}
-		writeJSON(switchedPath(), true)
-	}
-	step("Opening " + t.Name)
-	if err := h.open(t, args, text); err != nil {
-		h.fail(err)
+	}()
+	go func() {
+		cmd.Wait()
+		close(c.done)
+		h.later <- func() { h.close(c) }
+		h.after(200*time.Millisecond, func() { c.eof = true; h.close(c) }) // something it started may still hold the terminal open
+	}()
+	h.kids = append(h.kids, c)
+	return c, nil
+}
+
+// stop ends a tool in the way it is meant to be ended.
+func (h *Host) stop(c *child, then func()) {
+	if c.ended {
+		then()
+		return
+	} else if c.then != nil {
 		return
 	}
-	if from != "" {
-		h.marker = title
+	c.then = then
+	keys := c.tool.QuitKeys && !c.login
+	go func() {
+		again := time.NewTicker(350 * time.Millisecond)
+		defer again.Stop()
+		hard, kill := time.After(4*time.Second), time.After(6*time.Second)
+		if keys {
+			c.write([]byte{3})
+		} else {
+			c.cmd.Process.Signal(syscall.SIGTERM)
+		}
+		for {
+			select {
+			case <-c.done:
+				return
+			case <-again.C:
+				if keys {
+					c.write([]byte{3}) // the first ones only stop what it is doing
+				}
+			case <-hard:
+				c.cmd.Process.Signal(syscall.SIGTERM)
+			case <-kill:
+				c.cmd.Process.Kill()
+			}
+		}
+	}()
+}
+
+// close handles a tool that has ended, once all it printed has been read.
+func (h *Host) close(c *child) {
+	select {
+	case <-c.done:
+	default:
+		return
+	}
+	if !c.eof || c.ended {
+		return
+	}
+	c.ended = true
+	c.pty.Close()
+	h.kids = slices.DeleteFunc(h.kids, func(k *child) bool { return k == c })
+	h.asks = slices.DeleteFunc(h.asks, func(a ask) bool { return a.from == c })
+	h.tty.add("\x1b]7501;state=clear:id=" + c.tool.ID + "\x1b\\")
+	front := h.front == c
+	if front {
+		h.front = nil
+	}
+	if c.then != nil {
+		c.then()
+		return
+	}
+	code := c.cmd.ProcessState.ExitCode()
+	if w, ok := c.cmd.ProcessState.Sys().(syscall.WaitStatus); ok && w.Signaled() {
+		code = 128 + int(w.Signal())
+	}
+	h.closed(c, code, front)
+}
+
+// visit brings an open tool into view.
+func (h *Host) visit(c *child) {
+	if c.ended { // while a card was open that offered it
+		h.away()
+		return
+	}
+	h.card = nil
+	if old := h.front; old != c {
+		if old != nil {
+			old.vt.hide()
+			if old.vt.mode(1004) {
+				old.write([]byte("\x1b[O"))
+			}
+		}
+		h.front = c
+		if c.vt.mode(1004) && h.focused {
+			c.write([]byte("\x1b[I"))
+		}
+	}
+	h.turn++
+	c.visited, c.news = h.turn, false
+	h.look()
+	h.catchUp()
+}
+
+// look draws the tool in front, unless something else has to be seen first.
+func (h *Host) look() {
+	if c := h.front; c != nil && h.card == nil && !c.fresh && !c.waiting {
+		h.tty.show(c, h.line())
 	}
 }
 
-// signIn runs the tool's own sign-in command. modelbaton sees nothing of what is
-// typed there. The tool opens when it is done.
-func (h *Host) signIn(t *Tool, review bool) {
-	if err := h.spawn(t, t.Login); err != nil {
-		h.fail(err)
-		return
-	}
-	h.cur.login = true
-	h.after = func() { h.enter(t, review) }
-	h.marker = t.Name + " needs you to sign in first. The work continues there after that. " + h.key.Name + " goes back."
+func (h *Host) inView(c *child) bool {
+	return c == h.front && h.card == nil && !c.fresh && !c.waiting
 }
 
-// dropInput throws away late replies to the old tool's terminal queries.
-func (h *Host) dropInput() {
-	quiet := time.After(120 * time.Millisecond)
-	for {
-		select {
-		case <-h.keys:
-		case <-quiet:
+// latest is the open tool that the user was in last, other than the one in front.
+func (h *Host) latest() (best *child) {
+	for _, c := range h.kids {
+		if c != h.front && c.then == nil && (best == nil || c.visited > best.visited) {
+			best = c
+		}
+	}
+	return best
+}
+
+// output takes in what a tool prints.
+func (h *Host) output(c *child, b []byte) {
+	if c.ended {
+		return
+	}
+	on := c.vt.on
+	c.vt.write(b, func(t token) {
+		if h.asked(c, t) {
 			return
+		}
+		if c.vt.on != on {
+			if on = c.vt.on; h.inView(c) {
+				if on == altScreen {
+					h.look()
+					return
+				}
+				h.hold(c)
+			}
+		}
+		if h.inView(c) {
+			if t.kind == 'c' { // the terminal keeps modelbaton's line and what it is set to
+				h.look()
+			} else {
+				h.tty.pass(c.vt, t)
+			}
+		}
+	})
+	if c.fresh && c.vt.drawn() {
+		c.fresh = false
+		if on == mainScreen {
+			h.hold(c)
+		}
+		if c == h.front {
+			h.look()
+		}
+	}
+	h.stale = h.stale || h.card != nil && c == h.front && c.vt.dirty
+}
+
+// hold waits a moment with what a tool draws on the main screen. Most tools go
+// there only to say goodbye, and that belongs under the shell's own lines.
+func (h *Host) hold(c *child) {
+	c.waiting = true
+	c.vt.hide()
+	h.after(150*time.Millisecond, func() {
+		if c.waiting = false; !c.ended && c == h.front {
+			h.look()
+		}
+	})
+}
+
+// asked handles what a tool asks the terminal, and what it says about itself.
+func (h *Host) asked(c *child, t token) bool {
+	kind := ""
+	switch t.kind {
+	case ']':
+		n, rest, _ := strings.Cut(t.args, ";")
+		if n == "7501" {
+			if strings.HasPrefix(rest, "?") {
+				c.write([]byte("\x1b]7501;?\x1b\\"))
+			} else {
+				h.report(c, rest)
+			}
+			return true
+		}
+		if rest == "?" || strings.HasSuffix(rest, ";?") {
+			kind = "]" + n
+		}
+	case 'P':
+		if strings.HasPrefix(t.args, "$q") || strings.HasPrefix(t.args, "+q") {
+			kind = "P" + pick(t.args[0] == '$', "$r", "+r")
+		}
+	case '_':
+		// About pictures. They would stay on the screen after a jump, and some
+		// terminals print the question. Without an answer the tools use text.
+		return true
+	case '[':
+		n := t.num(0)
+		switch t.id {
+		case "c", ">c", "$p", "?$p", "?u", "?m":
+			kind = map[string]string{"c": "?c", ">c": ">c", "$p": "$y", "?$p": "?$y", "?u": "?u", "?m": ">m"}[t.id]
+		case "=c":
+			kind = "P!|"
+		case ">q":
+			kind = "P>|"
+		case "n":
+			if n == 6 {
+				c.write(fmt.Appendf(nil, "\x1b[%d;%dR", c.vt.y+1, c.vt.x+1))
+				return true
+			}
+			kind = "n"
+		case "?n":
+			if n == 6 {
+				c.write(fmt.Appendf(nil, "\x1b[?%d;%d;1R", c.vt.y+1, c.vt.x+1))
+				return true
+			}
+			kind = "?n"
+		case "t":
+			switch n {
+			case 18:
+				c.write(fmt.Appendf(nil, "\x1b[8;%d;%dt", c.vt.rows, c.vt.cols))
+				return true
+			case 11, 13, 14, 15, 16, 19, 20, 21:
+				kind = "t"
+			}
+		}
+	}
+	if kind == "" {
+		return false
+	}
+	h.asks = append(h.asks, ask{c, kind, time.Now()})
+	h.tty.add(string(t.raw))
+	return true
+}
+
+// answered gives an answer of the terminal to whoever has asked. It reports
+// whether t is one. Answers that nobody waits for any more are dropped, so that
+// they are never typed into another tool.
+func (h *Host) answered(t token) bool {
+	kind := ""
+	switch t.kind {
+	case ']':
+		n, _, _ := strings.Cut(t.args, ";")
+		kind = "]" + n
+	case 'P':
+		switch a := t.args; {
+		case strings.HasPrefix(a, ">|"), strings.HasPrefix(a, "!|"):
+			kind = "P" + a[:2]
+		case len(a) > 2 && (a[1:3] == "$r" || a[1:3] == "+r"):
+			kind = "P" + a[1:3]
+		}
+	case '_':
+		return true
+	case '[':
+		switch t.id {
+		case "?c", ">c", "$y", "?$y", "?u", ">m", "n", "t":
+			kind = t.id
+		case "?n":
+			if kind = "?n"; t.num(0) == 997 && !slices.ContainsFunc(h.asks, func(a ask) bool { return a.kind == kind }) {
+				// The terminal has changed between light and dark.
+				h.askColours()
+				for _, c := range h.kids {
+					if c.vt.mode(2031) {
+						c.write(t.raw)
+					}
+				}
+				return true
+			}
+		case "R": // also what some terminals send for a key, so only when it was asked for
+			if slices.ContainsFunc(h.asks, func(a ask) bool { return a.kind == "R" }) {
+				kind = "R"
+			}
+		}
+	}
+	if kind == "" {
+		return false
+	}
+	i := slices.IndexFunc(h.asks, func(a ask) bool { return a.kind == kind })
+	if i < 0 {
+		return true
+	}
+	from := h.asks[i].from
+	h.asks = slices.Delete(h.asks, i, i+1)
+	switch {
+	case from != nil && kind == "?u":
+		from.write(fmt.Appendf(nil, "\x1b[?%du", from.vt.flags())) // each tool has its own
+	case from != nil && kind == "?c":
+		from.write([]byte(sixel.ReplaceAllString(string(t.raw), "$1")))
+	case from != nil:
+		from.write(t.raw)
+	case kind == "R":
+		h.tty.filled = t.num(1)
+	case kind == "?c":
+		h.begin()
+	case kind == "]10" || kind == "]11":
+		_, c, _ := strings.Cut(t.args, ";")
+		if kind == "]10" {
+			h.tty.fg = readColourReply(c)
+		} else {
+			h.tty.bg = readColourReply(c)
+		}
+		h.freshen()
+	}
+	return true
+}
+
+// sixel is where a terminal says that it can show pictures of this kind.
+var sixel = regexp.MustCompile(`;4([;c])`)
+
+func (h *Host) askColours() {
+	now := time.Now()
+	h.asks = append(h.asks, ask{nil, "]10", now}, ask{nil, "]11", now})
+	h.tty.add("\x1b]10;?\x1b\\\x1b]11;?\x1b\\")
+}
+
+func (h *Host) begin() {
+	if f := h.hello; f != nil {
+		early := h.early
+		h.hello, h.early = nil, nil
+		if f(); len(early) > 0 {
+			h.typedOn(early)
 		}
 	}
 }
 
+// report takes in how a tool is doing, in its own words (OSC 7501).
+func (h *Host) report(c *child, args string) {
+	is := map[string]string{}
+	for _, p := range strings.Split(args, ":") {
+		if k, v, ok := strings.Cut(p, "="); ok {
+			is[strings.TrimSpace(k)] = strings.TrimSpace(v)
+		}
+	}
+	// The user's own terminal may show it as well.
+	if len(args) < 3500 && !strings.ContainsAny(args, "\x1b\x07") {
+		id := c.tool.ID
+		if is["id"] != "" {
+			id += "/" + is["id"]
+		}
+		out := "\x1b]7501;id=" + id
+		for _, p := range strings.Split(args, ":") {
+			if k, _, _ := strings.Cut(p, "="); strings.TrimSpace(k) != "id" {
+				out += ":" + p
+			}
+		}
+		h.tty.add(out + "\x1b\\")
+	}
+	switch id, s := is["id"], is["state"]; {
+	case id != "" && s == "blocked":
+		c.asking = id
+	case id != "" && id == c.asking:
+		c.asking = ""
+	case id != "" || !slices.Contains([]string{"clear", "idle", "working", "blocked", "done", "error"}, s):
+		return
+	default:
+		c.said, c.asking = pick(s == "clear", "", s), ""
+	}
+	if s := pick(c.asking != "", "blocked", c.said); s != c.state {
+		c.worked = c.worked || c.state == "working"
+		c.state, c.changed, c.seen = s, time.Now(), h.inView(c) && h.focused
+	}
+}
+
+// input takes in what comes from the user's terminal: keys, pastes, the mouse,
+// and its answers to the tools' questions.
 func (h *Host) input(b []byte) {
-	if h.menu != nil {
-		h.menuInput(b)
+	b = append(h.split, b...)
+	h.split = nil
+	var typed []byte
+	for len(b) > 0 {
+		if h.pasting {
+			i := strings.Index(string(b), pasteEnd)
+			if h.pasting = i < 0; h.pasting {
+				for i = max(0, len(b)-len(pasteEnd)+1); !strings.HasPrefix(pasteEnd, string(b[i:])); i++ {
+				}
+				h.split = slices.Clone(b[i:]) // the start of its end, perhaps
+				h.pasted(b[:i])
+				break
+			}
+			i += len(pasteEnd)
+			h.pasted(b[:i])
+			b = b[i:]
+			continue
+		}
+		t, rest, ok := next(b)
+		if !ok {
+			if len(b) > 1 || b[0] >= 0x80 {
+				h.split = slices.Clone(b)
+				h.after(150*time.Millisecond, func() { // the rest is late over a slow line
+					if len(h.split) > 0 && !h.pasting {
+						b := h.split
+						h.split = nil
+						h.keysTyped(b)
+					}
+				})
+				break
+			}
+			t, rest = token{raw: b, kind: 1}, nil
+		}
+		b = rest
+		switch {
+		case string(t.raw) == pasteStart:
+			h.keysTyped(typed)
+			typed, h.pasting = nil, true
+			h.pasted(t.raw)
+		case t.kind >= 'P' && h.answered(t):
+		case t.kind == '[' && (t.id == "I" || t.id == "O") && t.args == "":
+			h.focused = t.id == "I"
+			if h.front != nil && h.front.vt.mode(1004) {
+				h.front.write(t.raw)
+			}
+		case t.kind == '[' && (t.id == "<M" || t.id == "<m") && (h.card != nil || h.outside(t)):
+		default:
+			typed = append(typed, t.raw...)
+		}
+	}
+	h.keysTyped(typed)
+}
+
+// outside is whether the mouse is on modelbaton's own line.
+func (h *Host) outside(t token) bool {
+	p := t.nums()
+	return h.front == nil || len(p) == 3 && p[2] > h.front.vt.rows
+}
+
+// pasted gives pasted text to the tool in view. For a card it is not a choice.
+func (h *Host) pasted(b []byte) {
+	if h.card != nil && h.card.wait {
+		h.early = append(h.early, b...)
 		return
 	}
-	if h.cur == nil {
+	own := h.card != nil && h.card.own && time.Since(h.card.opened) < 700*time.Millisecond
+	if own {
+		h.card.opened = time.Now() // the rest of it as well
+	}
+	if c := h.front; c != nil && len(b) > 0 && (h.card == nil || own) {
+		c.draft = c.draft || c.state != "blocked"
+		c.write(b)
+	}
+}
+
+func (h *Host) keysTyped(b []byte) {
+	switch {
+	case len(b) == 0:
+	case h.hello != nil:
+		h.early = append(h.early, b...)
+	default:
+		h.typedOn(b)
+	}
+}
+
+const pasteStart, pasteEnd = "\x1b[200~", "\x1b[201~"
+
+var suspendKey, ctrlC = ctrl('z'), ctrl('c')
+
+// forward gives keys to the tool in view, except the one for the menu.
+func (h *Host) forward(b []byte) {
+	c := h.front
+	if c == nil {
 		return
 	}
 	for {
@@ -443,101 +728,58 @@ func (h *Host) input(b []byte) {
 		}
 		if press {
 			if start > 0 {
-				h.cur.write(b[:start])
+				c.send(b[:start])
 			}
-			h.showSwitch("")
+			h.menu()
+			if rest := b[end:]; len(rest) > 0 {
+				h.typedOn(slices.Clone(rest))
+			}
 			return
 		}
 		b = append(slices.Clone(b[:start]), b[end:]...)
 	}
-	// Ctrl-Z would stop the tool with no shell to bring it back.
-	if _, _, _, ok := suspendKey.Find(b); ok || len(b) == 0 {
-		return
+	// Ctrl-Z would stop the tool, with no shell to bring it back.
+	b = suspendKey.without(b)
+	// Someone who closes a tool with ctrl-C presses it more than once.
+	if ctrlC.press(b) && time.Since(h.fell) < 700*time.Millisecond {
+		h.fell, b = time.Now(), ctrlC.without(b)
 	}
-	h.cur.write(b)
-}
-
-var suspendKey = ctrl('z')
-
-const pasteStart, pasteEnd = "\x1b[200~", "\x1b[201~"
-
-func (h *Host) menuInput(b []byte) {
-	// A slow connection can split an arrow key after its first byte.
-	if len(b) == 1 && b[0] == keyEsc {
-		select {
-		case more := <-h.keys:
-			b = append(slices.Clone(b), more...)
-		case <-time.After(40 * time.Millisecond):
-		}
-	}
-	// Someone may be typing when the menu opens by itself. Those keys are for the
-	// tool, until there is a pause.
-	if m := h.menu; m.own && h.cur != nil && time.Since(m.opened) < 700*time.Millisecond {
-		if _, _, _, ok := h.key.Find(b); !ok { // the key asks for the menu that is open already
-			m.opened = time.Now()
-			h.cur.write(b)
-		}
-		return
-	}
-	b = []byte(h.unpaste(string(b))) // pasted text is not a choice
-	if _, _, press, ok := h.key.Find(b); ok {
-		if press {
-			h.menu.esc()
-		}
-		return
-	}
-	keys := readKeys(b)
-	if len(keys) > 8 {
-		return
-	}
-	for _, k := range keys {
-		m := h.menu
-		if m.key(k, h) && h.menu == m {
-			h.draw()
-		}
-		if h.menu != m {
-			return
-		}
+	if len(b) > 0 {
+		c.send(b)
 	}
 }
 
-// unpaste takes pasted text out of what was typed.
-func (h *Host) unpaste(s string) (typed string) {
-	for s != "" {
-		if h.pasting {
-			_, rest, end := strings.Cut(s, pasteEnd)
-			s, h.pasting = rest, !end
-			continue
-		}
-		before, rest, start := strings.Cut(s, pasteStart)
-		typed += before
-		s, h.pasting = rest, start
+func (h *Host) resize() {
+	size := h.size()
+	h.tty.over, h.tty.foot = nil, ""
+	for _, c := range h.kids {
+		c.vt.resize(h.tty.cols, h.tty.room())
+		pty.Setsize(c.pty, size)
 	}
-	return typed
+	if h.card != nil {
+		h.draw()
+	} else {
+		h.look()
+	}
 }
 
 func (h *Host) tick() {
 	h.ticks++
-	if h.running() && h.menu == nil {
-		t := h.cur.tool
-		if l, ok := refusal(h.run, t, h.usage(t)); ok && l.At != h.told[t] && l.At >= h.cur.started.UnixMilli() {
-			h.told[t] = l.At
-			h.showLimit()
-		} else if p := filepath.Join(h.run, "switch"); exists(p) {
-			os.Remove(p)
-			h.showSwitch("")
+	now := time.Now()
+	h.asks = slices.DeleteFunc(h.asks, func(a ask) bool { return now.Sub(a.at) > 5*time.Second })
+	for _, c := range slices.Clone(h.kids) {
+		if !c.login && c.then == nil {
+			h.watch(c)
 		}
 	}
-	if h.ticks%4 == 0 {
-		h.freshen()
-	}
-	if h.ticks%4 == 0 && h.running() && h.text != "" {
-		if h.arrived() {
-			h.text = ""
-			os.Remove(h.waiting())
-		} else if time.Since(h.cur.started) > 20*time.Second && !exists(h.waiting()) {
-			os.WriteFile(h.waiting(), nil, 0o600)
+	if p := filepath.Join(h.run, "switch"); exists(p) {
+		if os.Remove(p); h.front != nil && h.card == nil {
+			h.menu()
 		}
+	}
+	if c := h.front; c != nil && c.fresh && time.Since(c.started) > 4*time.Second {
+		c.fresh = false
+		h.look()
 	}
 	if h.ticks%8 == 0 {
 		h.checkBack()
@@ -545,91 +787,15 @@ func (h *Host) tick() {
 	if h.ticks%7200 == 0 { // half an hour; opening the menu asks at once
 		h.refresh(29 * time.Minute)
 	}
-}
-
-// arrived looks for the handoff in the session of the tool that is open.
-func (h *Host) arrived() bool {
-	ref, ok := h.session(h.cur.tool)
-	if !ok {
-		return false
-	}
-	s, err := h.cur.tool.ReadTail(ref.Transcript, period{since: h.cur.started.Add(-time.Second)})
-	return err == nil && slices.ContainsFunc(s.User, func(u string) bool { return strings.HasPrefix(u, briefMark) })
-}
-
-// checkBack tells the user once when a tool that had run out can be used again.
-func (h *Host) checkBack() {
-	now := time.Now().Unix()
-	for _, t := range tools {
-		if h.cur != nil && h.cur.tool == t {
-			delete(h.spent, t)
-			continue
+	if h.card != nil {
+		if h.ticks%4 == 0 || h.stale {
+			h.freshen()
 		}
-		if stand(h.run, t, h.usage(t), now).state == spentState {
-			h.spent[t] = true
-		} else if h.spent[t] {
-			delete(h.spent, t)
-			// A desktop notification where the terminal has them, and the bell.
-			// Not in the middle of a sequence the tool is still sending.
-			if h.cur == nil || !openSequence.Match(h.cur.tail) {
-				h.print("\x1b]9;" + t.Name + " is available again\x07\a")
-			}
+	} else if c := h.front; c != nil && h.inView(c) {
+		if l := h.line(); l != h.tty.foot {
+			h.tty.under(c.vt, l)
 		}
 	}
-}
-
-var openSequence = regexp.MustCompile(`\x1b[^A-Za-z~\x07\\]*$`)
-
-// ended handles a tool that has closed by itself.
-func (h *Host) ended() {
-	c := h.cur
-	code := c.cmd.ProcessState.ExitCode()
-	if w, ok := c.cmd.ProcessState.Sys().(syscall.WaitStatus); ok && w.Signaled() {
-		code = 128 + int(w.Signal())
-	}
-	if c.login {
-		h.settle()
-		yes, sure := c.tool.signedIn(h.ctx)
-		if h.signedOut[c.tool] = sure && !yes; h.signedOut[c.tool] {
-			h.showSwitch("You are not signed in to " + c.tool.Name + " yet.")
-			return
-		}
-		h.after()
-		return
-	}
-	lost := h.text != "" && !h.arrived()
-	_, known := h.session(c.tool)
-	h.settle()
-	h.menu = nil
-	switch {
-	case lost:
-		h.showSwitch(c.tool.Name + " closed before it got the handoff.")
-		return
-	case code != 0 && !known && time.Since(c.started) < 3*time.Second:
-		h.print("\r\n" + paint(faint, fmt.Sprintf("%s: %s closed at once. %s needs a recent version of it. To update:\r\n  %s", app, c.tool.Name, app, c.tool.Install)) + "\r\n")
-	case len(h.legs) > 0:
-		h.print("\r\n" + paint(faint, "To carry on later, in any of your tools: "+app) + "\r\n")
-	}
-	h.quit(code)
-}
-
-// output shows what the tool prints, or holds it while a menu is open.
-func (h *Host) output(b []byte) {
-	if h.menu != nil {
-		h.hold(b)
-		return
-	}
-	if h.card { // the first output of a tool that was just opened
-		h.card = false
-		h.print("\x1b[?1049l" + resetTerminal)
-		if h.marker != "" {
-			cols, _ := h.size()
-			h.print("\r\n\x1b[J" + paint(bold, app) + "  " + strings.Join(wrap(h.marker, cols-len(app)-2), "\r\n"+strings.Repeat(" ", len(app)+2)) + "\r\n\r\n")
-			h.marker = ""
-		}
-	}
-	h.cur.track(b)
-	os.Stdout.Write(b)
 }
 
 // Run hosts the tools until the last one closes, and returns its exit code.
@@ -644,6 +810,14 @@ func (h *Host) Run(begin func()) (int, error) {
 		return 1, err
 	}
 	defer term.Restore(fd, old)
+	defer func() {
+		if r := recover(); r != nil {
+			h.tty.leave(nil)
+			h.tty.flush()
+			term.Restore(fd, old)
+			panic(r)
+		}
+	}()
 	go func() {
 		for {
 			b := make([]byte, 32<<10)
@@ -663,56 +837,70 @@ func (h *Host) Run(begin func()) (int, error) {
 	h.ctx, cancel = context.WithCancel(context.Background())
 	defer func() {
 		// Do not leave a tool behind that is still being asked for its limits.
-		if cancel(); len(h.asking) > 0 {
+		if cancel(); len(h.asking)+len(h.scouting) > 0 {
 			time.Sleep(50 * time.Millisecond)
 		}
 	}()
-	cols, _ := h.size()
-	h.noteSize(cols)
-	begin()
+	h.size()
+	h.tty.filled = h.tty.rows
+	h.hello = begin
+	h.askColours()
+	h.asks = append(h.asks, ask{nil, "R", time.Now()}, ask{nil, "?c", time.Now()})
+	h.tty.add("\x1b[?1004h\x1b[6n\x1b[c")
+	h.tty.modes[1004] = true
+	h.after(300*time.Millisecond, h.begin) // a terminal that does not say much
+	// The menu should know all of it when it opens. First comes the tool itself.
+	h.after(time.Second, func() { h.refresh(10 * time.Minute) })
 	for !h.over {
-		var out chan []byte
-		var done chan struct{}
-		if h.cur != nil {
-			out, done = h.cur.out, h.cur.done
+		if h.stale && time.Since(h.drawn) > 90*time.Millisecond {
+			h.draw()
 		}
+		h.tty.flush()
 		select {
 		case b := <-h.keys:
 			h.input(b)
-		case b, ok := <-out:
-			if !ok {
-				h.cur.out = nil // closed; its exit arrives next
-				continue
-			}
-			h.output(b)
-		case <-done:
-			h.ended()
 		case f := <-h.later:
 			f()
 		case <-resize:
-			cols, _ := h.size()
-			h.noteSize(cols)
-			if h.cur != nil {
-				pty.InheritSize(os.Stdin, h.cur.pty)
-			}
-			if h.menu != nil {
-				if h.menu.page == "" {
-					h.menu.remake() // the gauges depend on the width
-				}
-				h.draw()
-			}
+			h.resize()
 		case <-end:
-			if h.cur != nil {
-				h.stop()
-				h.settle()
-			}
-			h.quit(143)
+			h.stopAll(143)
 		case <-tick.C:
 			h.tick()
 		}
 	}
-	if h.card { // only modelbaton's own screen was open
-		h.print("\x1b[?1049l" + resetTerminal)
+	h.tty.leave(h.last)
+	if c := h.last; c != nil && h.tty.owner != c && !c.vt.alt() {
+		os.Stdout.WriteString(c.vt.farewell())
+	}
+	for _, l := range h.parting {
+		os.Stdout.WriteString(paint(faint, l) + "\r\n")
 	}
 	return h.code, nil
+}
+
+// stopAll closes everything, as when the window is closed.
+func (h *Host) stopAll(code int) {
+	h.card, h.hello, h.ending = nil, nil, true
+	if len(h.kids) == 0 {
+		h.quit(code)
+		return
+	}
+	for _, c := range h.kids {
+		done := func() {
+			if len(h.kids) == 0 {
+				h.quit(code)
+			}
+		}
+		if c.then != nil {
+			c.then = done
+		} else {
+			h.stop(c, done)
+		}
+	}
+}
+
+// say puts something into the line at the bottom for a while.
+func (h *Host) say(style, format string, a ...any) {
+	h.notice, h.until = []span{{style, fmt.Sprintf(format, a...)}}, time.Now().Add(8*time.Second)
 }

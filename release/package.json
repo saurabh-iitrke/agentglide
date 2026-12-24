@@ -1,8 +1,8 @@
 {
   "name": "modelbaton",
   "version": "0.0.0",
-  "description": "Hit your Claude Code usage limit? Carry on in Codex or Antigravity, in the same terminal tab.",
-  "keywords": ["claude-code", "codex", "antigravity", "gemini", "claude", "usage-limit", "rate-limit", "claude-code-usage-limit", "codex-usage-limit", "handoff", "coding-agent", "ai-agents", "cli", "terminal"],
+  "description": "Claude Code, Codex and Antigravity in one terminal tab: the right model for each job, a second opinion, and no waiting at a Claude Code usage limit.",
+  "keywords": ["claude-code", "codex", "antigravity", "gemini", "claude", "usage-limit", "rate-limit", "claude-code-usage-limit", "codex-usage-limit", "handoff", "second-opinion", "code-review", "model-switcher", "coding-agent", "ai-agents", "cli", "terminal"],
   "homepage": "https://github.com/saurabh-iitrke/modelbaton",
   "repository": { "type": "git", "url": "git+https://github.com/saurabh-iitrke/modelbaton.git" },
   "bugs": "https://github.com/saurabh-iitrke/modelbaton/issues",

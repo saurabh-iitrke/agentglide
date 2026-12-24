@@ -1,26 +1,28 @@
 # modelbaton
 
-Hit your Claude Code usage limit? Carry on in Codex or Antigravity, in the same
-terminal tab. The next tool knows what you asked for and what is done, so you
-don't explain it again. It works between any two of the three.
+Claude Code, Codex and Antigravity in one terminal tab. Use each model for what it
+does best, get a second opinion from another one, and carry on when you hit your
+Claude Code usage limit. The next tool already knows your work.
 
-In a relay race, a runner hands over the baton and the next one runs on from
-that spot. Here the baton is your work.
+<img src="docs/demo.gif" width="540" alt="Claude Code builds a page, a Gemini model in Antigravity makes its picture, and Codex reviews the design">
 
-![A session moves from Claude Code to Codex at a limit, and back with a review](docs/demo.gif)
+## What it is good for
 
-- **Your limits are always in view**, in a line at the bottom of each tool: how
-  much is used, when it is back, and how the other tools stand.
-- **At a limit, a menu opens by itself.** You choose where to go on. Tools never
-  change without a key press.
-- **The next tool gets a handoff**: your requests, what was done, what failed,
-  what comes next and the state of git. No model writes it, so it works when
-  nothing is left.
-- **When you go back**, a tool gets its own session again, plus what happened
-  while it was away. It can review those changes first.
+- **The right model for each job.** Let Claude write the code, a Gemini model
+  make the picture and GPT read it all once more. You choose the tool, its model
+  and its effort in one menu.
+- **A second opinion.** Another model checks your changes while you stay where you
+  are. Its answer comes back with you, and your first tool fixes what is right.
+- **No waiting at a limit.** When Claude Code reaches its usage limit, a menu opens
+  by itself. Codex or Antigravity carries on from there, and Claude Code gets the
+  work back when its limit ends. It works between any two of the three.
 
-You run the real tools with your own accounts and settings. It is a command, not
-an extension, so it works in any terminal: Terminal, Ghostty, iTerm2, VS Code.
+All of them stay open, and one key moves you between them. You run the real tools
+with your own accounts and settings, in any terminal: Terminal, Ghostty, iTerm2,
+VS Code.
+
+In a relay race, a runner hands over the baton and the next one runs on from that
+spot. Here the baton is your work.
 
 ## Install
 
@@ -50,69 +52,88 @@ Mac, the `codex` command inside it is used. For a shorter command, add
 
 ## Use
 
-Type `modelbaton` in your project.
+Type `modelbaton` in your project and choose a tool. It also offers your last
+session in this folder, even if you ran it without modelbaton.
 
-![The start screen: continue the last session, or start one in any tool](docs/start.png)
+<img src="docs/start.png" width="640" alt="The start screen: your last session, and each tool with its model and the usage that is left">
 
-It offers your last session in this folder, even if you ran it without
-modelbaton, and a new session in each tool. The cursor starts at a session that a
-limit has cut off, or else at the tool you used last. "Most room" marks the tool
-with the most left.
-
-| Key or command | What it does |
+| Key | What it does |
 | --- | --- |
-| `ctrl+]` | all your limits, and where to go next |
-| `p` in the menu | read the handoff before it is sent |
-| `r` in the menu | have the tool you return to review the changes |
-| `modelbaton claude` (or `agy`, `codex`) | open a tool directly; options after `--` go to it |
+| `ctrl + space` | opens the menu: your tools, what they are doing, and how much usage is left |
+| `ctrl + space + space` | jumps to your other tool: keep holding ctrl and press space twice |
+| `m` in the menu | the model and the effort of a tool |
+| `p` in the menu | read what a tool will get, before it gets it |
+
+Choose another tool in the menu, and say what it should do:
+
+- **Continue my work**: it takes over. It knows what you asked for, what is done,
+  what failed and what comes next.
+- **Check my changes**: it looks for mistakes, and you stay where you are.
+- **Do another task**: it opens, and you tell it what to do. It knows what the
+  rest of your work is about.
+
+On your way back you can bring its answer with you. If a tool in the background is
+done or needs you, the line at the bottom says so.
+
+Another model for a tool that is already open? It opens again with that model, and
+your conversation stays. modelbaton remembers your choice until you change the
+model in the tool itself.
+
+| Command | What it does |
+| --- | --- |
+| `modelbaton claude` (or `codex`, `agy`) | open a tool directly; options after `--` go to it |
 | `modelbaton from claude` | go on with your last Claude Code session here in another tool |
-| `modelbaton brief` | print the handoff for your last session here |
+| `modelbaton brief` | print the record of your last session here |
 | `modelbaton switch` | open the menu from inside a tool: `!modelbaton switch` in Claude Code |
 
-`MODELBATON_KEY=ctrl+g` sets another key.
-
-A tool that you have installed but never used runs its own sign-in first. If its
-first-time questions get in the way of the handoff, the line at the bottom says
-so, and the menu can send it again.
+Is `ctrl + space` taken on your computer? Choose another key in the menu under
+Settings, or with `MODELBATON_KEY=ctrl+g`.
 
 ## What it reads, keeps and sends
 
 - It reads the session files that the tools keep in `~/.claude`, `~/.codex` and
   `~/.gemini/antigravity-cli`. It never reads your passwords or login tokens.
-- It asks the tools themselves for your limits. That uses none of them.
-- It keeps the last known limits in `~/.modelbaton`. It has no server.
+- It asks the tools themselves for your limits and their models. That uses none of
+  your limits.
+- When another tool gets your work, a record of it is written to
+  `~/.modelbaton/handoffs`: your requests, what was done, what failed and the state
+  of git. No model writes it, so it works when nothing is left. The tool gets a
+  short message that names this file. After 30 days the file is removed.
+- That tool reads the record, and so the company behind it gets it. Text that looks
+  like a key or password is taken out, but a pattern can miss one. Press `p` to
+  read it first.
 - It does not change the settings of any tool. What it needs is passed along for
-  one run.
-- To show later what changed, it saves the state of your files as an unnamed
-  tree in your repository's `.git`. Branches, staging and files stay as they
-  are, and git clears it away in time.
-- The handoff goes to the tool you choose, and so to the company behind it. Text
-  that looks like a key or password is taken out, but a pattern can miss one.
-  Press `p` to read it first. It is passed on the command line, which your other
-  programs can see while the tool runs.
+  one run. It has no server.
+- To show later what changed, it saves the state of your files as an unnamed tree
+  in your repository's `.git`. Branches, staging and files stay as they are, and
+  git clears it away in time.
 
 ## Good to know
 
-- Changing tools stops what the current one is doing.
-- The next tool gets a summary of the conversation, not all of it. The code is in
-  the folder.
-- Options after `--` count for the first start only. To keep one, put it in the
-  tool's own settings.
+- Two open tools work in the same folder. Let them work on the same files one after
+  the other.
+- The next tool gets a record of the conversation, not all of it. The code is in the
+  folder.
+- An answer that you bring back is sent for you. You press enter yourself when you
+  have unsent text there, or when the tool is an older version that does not report
+  whether it is asking you something.
 - With an API key instead of a plan, a tool has no limits to show.
 - `ctrl+z` does nothing: there is no shell behind the tool to bring it back.
 - The tools can change their session files with any update. Tested on macOS with
-  Claude Code 2.1.356, Antigravity 1.6.2 and Codex 0.179.0. On Linux (Debian 13)
-  its tests pass and the three tools open, switch and close, but it has not been
-  used there with signed-in accounts. There is no Windows version.
+  Claude Code 2.1.358, Antigravity 1.6.4 and Codex 0.180.0-alpha.5. On Linux (Debian
+  13) its tests pass, but it has not been used there with signed-in accounts. There
+  is no Windows version.
 
 ## The code
 
 - `tools.go`: all that modelbaton knows about each tool. Add a new one here.
-- `transcript.go`, `limits.go`: read a tool's sessions and its limits.
-- `brief.go`: writes the handoff and records the files.
-- `host.go`: runs the tools and takes the key. `keys.go`: the key itself.
-- `status.go`, `codex.go`: the line at the bottom. `menu.go`, `screens.go`: the
-  menus. `state.go`: what is kept.
+- `transcript.go`, `limits.go`, `models.go`: read a tool's sessions, its limits and
+  its models.
+- `host.go`: runs the tools and passes the keys on. `vt.go`: what each tool shows.
+  `display.go`: what your terminal shows of it. `keys.go`: the keys.
+- `work.go`: moves work between the tools. `brief.go`: writes the records.
+- `menu.go`, `screens.go`, `settings.go`: the menus. `status.go`, `codex.go`: what the
+  tools report. `state.go`: what is kept.
 
 `go build -o bin/modelbaton .` builds it, with Go 1.26. `go test -race .` plays
 all three tools itself, so it needs no accounts. `release/build.sh` makes
