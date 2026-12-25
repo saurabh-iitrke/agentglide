@@ -90,6 +90,7 @@ func (c *child) send(b []byte) {
 // Everything in it belongs to the loop in Run.
 type Host struct {
 	run, self, cwd string
+	began          time.Time
 	key            Hotkey
 	set            settings
 	extra          []string // options for the first tool, from the command line
@@ -138,7 +139,7 @@ type ask struct {
 }
 
 func newHost(run, self, cwd string, extra []string) *Host {
-	h := &Host{run: run, self: self, cwd: cwd, set: loadSettings(), extra: extra, ctx: context.Background(), focused: true,
+	h := &Host{run: run, self: self, cwd: cwd, began: time.Now(), set: loadSettings(), extra: extra, ctx: context.Background(), focused: true,
 		asking: map[*Tool]bool{}, askAgain: map[*Tool]bool{}, scouting: map[*Tool]bool{}, signedOut: map[*Tool]bool{}, told: map[*Tool]int64{}, spent: map[*Tool]bool{}, back: map[*Tool]bool{},
 		keys: make(chan []byte, 64), later: make(chan func(), 64),
 		tty: &display{modes: map[int]bool{}, theme: theme{deep: deepColour()}}}

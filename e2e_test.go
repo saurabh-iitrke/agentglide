@@ -414,6 +414,28 @@ func TestCheckAndBringTheAnswer(t *testing.T) {
 	lacks(t, s.text(), "claude ENDED")
 }
 
+// Without git, and asked for in a tool that has not changed anything itself.
+func TestCheckWithoutGit(t *testing.T) {
+	t.Parallel()
+	s := place(t)
+	os.RemoveAll(s.dir + "/.git")
+	s.start(nil, "claude")
+	s.see("claude READY")
+	s.send("make shop.py\r")
+	s.see("claude did: make shop.py")
+	s.menu("Antigravity")
+	s.pick("Do another task")
+	s.see("agy READY")
+	s.send("name the colours\r")
+	s.see("agy did: name the colours")
+	s.menu("Codex")
+	s.pick("Check my changes")
+	s.see("Codex is done", "agy did: name the colours")
+	asked := s.call("codex", 0)
+	has(t, asked, "These files have changed: shop.py.")
+	has(t, s.letter(asked), "from the session in Claude Code, then Antigravity", "Original request\nmake shop.py", "name the colours")
+}
+
 func TestTaskThatNeedsTheUser(t *testing.T) {
 	t.Parallel()
 	s := place(t)
@@ -707,7 +729,7 @@ func TestStayAndTypeOn(t *testing.T) {
 	s.send("not")
 	time.Sleep(50 * time.Millisecond)
 	s.send(menuKey + "\x1b") // both in one read
-	time.Sleep(200 * time.Millisecond)
+	time.Sleep(time.Second)  // what comes next is another one, also when the computer is busy
 	s.send(" finished\x1b[122;5u yet\r")
 	s.see("claude did: not finished yet\n")
 	s.send(menuKey)

@@ -251,9 +251,9 @@ func (h *Host) what(t *Tool) {
 		}
 	}}
 	check := row{label: "Check my changes", note: "it looks for mistakes, you stay here", pick: func() { h.check(t) }, text: func() func() string {
-		legs, base, others := h.record(f), f.base, h.others(t)
+		legs, bases := h.changes(f, t)
 		return func() string {
-			m, why := checkRequest(legs, base, h.cwd, others)
+			m, why := checkRequest(legs, bases, h.cwd, h.began)
 			return pick(why != "", why, m.whole())
 		}
 	}}

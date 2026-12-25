@@ -4,12 +4,12 @@ Claude Code, Codex and Antigravity in one terminal tab. Use each model for what 
 does best, get a second opinion from another one, and carry on when you hit your
 Claude Code usage limit. The next tool already knows your work.
 
-<img src="docs/demo.gif" width="540" alt="Claude Code builds a page, a Gemini model in Antigravity makes its picture, and Codex reviews the design">
+<img src="docs/demo.gif" width="540" alt="Claude Code builds a shop, a Gemini model in Antigravity makes its photos, GPT in Codex finds an expensive bug, and Claude Code fixes it">
 
 ## What it is good for
 
 - **The right model for each job.** Let Claude write the code, a Gemini model
-  make the picture and GPT read it all once more. You choose the tool, its model
+  make the pictures and GPT read it all once more. You choose the tool, its model
   and its effort in one menu.
 - **A second opinion.** Another model checks your changes while you stay where you
   are. Its answer comes back with you, and your first tool fixes what is right.
@@ -68,7 +68,8 @@ Choose another tool in the menu, and say what it should do:
 
 - **Continue my work**: it takes over. It knows what you asked for, what is done,
   what failed and what comes next.
-- **Check my changes**: it looks for mistakes, and you stay where you are.
+- **Check my changes**: it looks for mistakes in all that has changed, and you stay
+  where you are.
 - **Do another task**: it opens, and you tell it what to do. It knows what the
   rest of your work is about.
 
@@ -106,7 +107,7 @@ Settings, or with `AGENTGLIDE_KEY=ctrl+g`.
   one run. It has no server.
 - To show later what changed, it saves the state of your files as an unnamed tree
   in your repository's `.git`. Branches, staging and files stay as they are, and
-  git clears it away in time.
+  git clears it away in time. Without git, it goes by the dates of the files.
 
 ## Good to know
 

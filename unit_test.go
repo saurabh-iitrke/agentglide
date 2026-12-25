@@ -275,6 +275,54 @@ func TestGoalSurvivesANewRun(t *testing.T) {
 	}
 }
 
+// A check is about all that has changed, whoever did it, with git or without.
+func TestWhatToCheck(t *testing.T) {
+	t.Setenv("AGENTGLIDE_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	const nothing = "No file in this folder has changed since you began."
+	d := t.TempDir()
+	write(t, d+"/old.py", "1")
+	os.Chtimes(d+"/old.py", time.Time{}, time.Now().Add(-time.Hour))
+	began := time.Now().Add(-time.Minute)
+	if _, why := checkRequest(nil, []string{""}, d, began); why != nothing {
+		t.Errorf("without git and without changes: %q", why)
+	}
+	for _, f := range []string{"shop.py", "photos/shoe.jpg", "node_modules/x/x.js", ".cache/y", ".DS_Store"} {
+		write(t, d+"/"+f, "2")
+	}
+	path := write(t, t.TempDir()+"/s.jsonl", claudeLine("user", "Build a shop")+claudeLine("assistant", "Done."))
+	mine := []leg{{tool: claude, ref: SessionRef{"a", path}}}
+	m, why := checkRequest(mine, []string{""}, d, began)
+	if has(t, m.text, "These files have changed: photos/shoe.jpg, shop.py. What they are for is in `"+m.file+"`."); why != "" {
+		t.Error(why)
+	}
+	has(t, read(t, m.file), "Build a shop")
+	if t.Setenv("HOME", d+"/photos"); written(d, began) != nil {
+		t.Error("it went through the home folder")
+	}
+	for i := range 40 {
+		write(t, fmt.Sprintf("%s/p%02d", d, i), "3")
+	}
+	t.Setenv("HOME", t.TempDir())
+	m, _ = checkRequest(nil, []string{""}, d, began)
+	if has(t, m.text, "p39", " and 12 more."); strings.Contains(m.text, "p00,") {
+		t.Errorf("too many names: %s", m.text)
+	}
+
+	r := repo(t)
+	first := head(r)
+	if _, why := checkRequest(mine, []string{first, ""}, r, began); why != nothing {
+		t.Errorf("with git and without changes: %q", why)
+	}
+	write(t, r+"/b.txt", "new")
+	git(r, "add", ".")
+	git(r, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "second")
+	m, why = checkRequest(mine, []string{head(r), first}, r, began) // the tool in front was opened after the commit
+	if has(t, m.text, "`git diff "+first[:10]+" "); why != "" {
+		t.Error(why)
+	}
+}
+
 // The user can type something next to a message of agentglide's and send both.
 func TestWordsNextToAMessage(t *testing.T) {
 	t.Setenv("AGENTGLIDE_HOME", t.TempDir())
@@ -286,7 +334,7 @@ func TestWordsNextToAMessage(t *testing.T) {
 	mine := []leg{{tool: claude, ref: SessionRef{"a", path}}}
 	work, _ := handOver(mine, "", codex, d, false, nil)
 	since, _ := handOver([]leg{{tool: codex, ref: SessionRef{"b", path}, tree: "x"}, mine[0]}, "y", codex, d, false, nil)
-	check, why := checkRequest(mine, base, d, nil)
+	check, why := checkRequest(mine, []string{base}, d, time.Time{})
 	s, _ := claude.Read(path, period{})
 	for name, m := range map[string]mail{"work": work, "since": since, "check " + why: check,
 		"checked": answerLetter(s, "Claude Code", aCheck, d), "task": answerLetter(s, "Claude Code", aTask, d)} {

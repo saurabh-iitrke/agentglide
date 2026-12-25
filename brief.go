@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -150,32 +151,67 @@ func titled(s *Session) string {
 	return short(Redact(clean(s.User[0])), 60)
 }
 
-// checkRequest asks a tool to look for mistakes in all that has changed since the
-// given commit. why says why there is nothing to check.
-func checkRequest(legs []leg, base, cwd string, others []string) (m mail, why string) {
-	const nothing = "No file in this folder has changed since you began."
-	if base == "" { // not known yet, or there is no repository
-		base = head(cwd)
-	}
+// checkRequest asks a tool to look for mistakes in what has changed. legs is the
+// work of all open tools, bases are the commits that they began at, the one in
+// front first, and began is when agentglide was opened here.
+func checkRequest(legs []leg, bases []string, cwd string, began time.Time) (m mail, why string) {
 	s, from := gather(legs, 0)
 	see := ""
-	if now := Snapshot(cwd); now != "" && base != "" {
-		if _, err := gitEnv(cwd, nil, "diff", "--quiet", base, now); err == nil {
-			return m, nothing
+	if now := Snapshot(cwd); now != "" {
+		for _, base := range bases {
+			if base == "" { // not known yet
+				base = head(cwd)
+			}
+			if _, err := gitEnv(cwd, nil, "diff", "--quiet", base, now); err != nil {
+				see = fmt.Sprintf("See them with `git diff %.10s %.10s`.", base, now)
+				break
+			}
 		}
-		see = fmt.Sprintf("See them with `git diff %.10s %.10s`.", base, now)
-	} else if len(s.Files) > 0 {
-		see = "These files have changed: " + strings.Join(last(relative(s.Files, cwd), 30), ", ") + "."
 	} else {
-		return m, nothing
+		files := s.Files
+		for _, f := range written(cwd, began) {
+			files = addNew(files, f)
+		}
+		if n := len(files); n > 0 {
+			see = "These files have changed: " + strings.Join(last(relative(files, cwd), 30), ", ") + pick(n > 30, fmt.Sprintf(" and %d more", n-30), "") + "."
+		}
+	}
+	if see == "" {
+		return m, "No file in this folder has changed since you began."
 	}
 	if !s.Empty() {
-		m.file = letter(cwd, "work", Brief(s, from, cwd, others, false))
+		m.file = letter(cwd, "work", Brief(s, from, cwd, nil, false))
 		see += fmt.Sprintf(" What they are for is in `%s`.", m.file)
 	}
 	m.text = "Check the changes in this folder for mistakes. Don't change any file.\n\n" + see +
 		"\nSay what you find, the most serious first, with file and line. If all is well, say so."
 	return m, ""
+}
+
+var fromTools = regexp.MustCompile(`^(\..*|node_modules|vendor|target|dist|build|venv|__pycache__)$`)
+
+// written lists the files in cwd that are newer than that, for a folder without
+// git. It leaves out hidden ones and what package managers and builds put there.
+func written(cwd string, since time.Time) (files []string) {
+	if home, err := os.UserHomeDir(); err != nil || strings.HasPrefix(home+"/", strings.TrimSuffix(cwd, "/")+"/") {
+		return nil // everything the user has
+	}
+	stop := time.Now().Add(2 * time.Second)
+	filepath.WalkDir(cwd, func(path string, d fs.DirEntry, err error) error {
+		switch {
+		case time.Now().After(stop):
+			return fs.SkipAll
+		case err != nil || path == cwd:
+			return nil
+		case fromTools.MatchString(d.Name()):
+			return pick(d.IsDir(), fs.SkipDir, nil)
+		}
+		if i, err := d.Info(); err == nil && i.Mode().IsRegular() && i.ModTime().After(since) {
+			files = append(files, path)
+		}
+		return nil
+	})
+	return files
 }
 
 // taskNote is what a tool knows from the start when it is opened for something

@@ -284,17 +284,29 @@ func (h *Host) others(not *Tool) (out []string) {
 	return out
 }
 
+// changes is what t is to look through when the user asks for it in f: the work of
+// the other open tools, and where each of them began.
+func (h *Host) changes(f *child, t *Tool) (legs []leg, bases []string) {
+	bases = []string{f.base}
+	for _, c := range h.kids {
+		if c.tool != t && c.kind != aCheck && !c.login && c.then == nil {
+			legs, bases = append(legs, h.record(c)...), append(bases, c.base)
+		}
+	}
+	return legs, bases
+}
+
 // check lets t look for mistakes in the changes while the user stays where they
 // are.
 func (h *Host) check(t *Tool) {
 	f := h.front
 	h.ready(t, func() {
 		h.wait("Asking "+t.Name, "Looking at what has changed")
-		legs, base, others := h.record(f), f.base, h.others(t)
+		legs, bases := h.changes(f, t)
 		var m mail
 		h.work(func() string {
 			var why string
-			m, why = checkRequest(legs, base, h.cwd, others)
+			m, why = checkRequest(legs, bases, h.cwd, h.began)
 			return why
 		}, func(why string) {
 			if why != "" {
@@ -307,7 +319,7 @@ func (h *Host) check(t *Tool) {
 				h.post(c, m)
 				return
 			}
-			if _, err := h.start(t, launch{mail: m, job: job{kind: aCheck, base: base}}); err != nil {
+			if _, err := h.start(t, launch{mail: m, job: job{kind: aCheck, base: bases[0]}}); err != nil {
 				h.failed(t, err.Error())
 			}
 		})
