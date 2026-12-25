@@ -1,8 +1,9 @@
 # agentglide
 
-Claude Code, Codex and Antigravity in one terminal tab. Use each model for what it
-does best, get a second opinion from another one, and carry on when you hit your
-Claude Code usage limit. The next tool already knows your work.
+Claude Code, Codex and Antigravity in one terminal tab, with one key to switch
+between them. Use each model for what it does best, get a second opinion from another
+one, and continue the same work in the next tool when you hit your Claude Code usage
+limit. Free and open source (MIT), for macOS and Linux.
 
 <img src="docs/demo.gif" width="540" alt="Claude Code builds a shop, a Gemini model in Antigravity makes its photos, GPT in Codex finds an expensive bug, and Claude Code fixes it">
 
@@ -60,7 +61,7 @@ session in this folder, even if you ran it without agentglide.
 | Key | What it does |
 | --- | --- |
 | `ctrl + space` | opens the menu: your tools, what they are doing, and how much usage is left |
-| `ctrl + space + space` | jumps to your other tool: keep holding ctrl and press space twice |
+| `ctrl + space + space` | jumps to your other tool: keep holding ctrl and press space twice. With three open, the one that has news for you comes first |
 | `m` in the menu | the model and the effort of a tool |
 | `p` in the menu | read what a tool will get, before it gets it |
 
@@ -69,7 +70,7 @@ Choose another tool in the menu, and say what it should do:
 - **Continue my work**: it takes over. It knows what you asked for, what is done,
   what failed and what comes next.
 - **Check my changes**: it looks for mistakes in all that has changed, and you stay
-  where you are.
+  where you are. It is told not to change any file.
 - **Do another task**: it opens, and you tell it what to do. It knows what the
   rest of your work is about.
 
@@ -109,12 +110,33 @@ Settings, or with `AGENTGLIDE_KEY=ctrl+g`.
   in your repository's `.git`. Branches, staging and files stay as they are, and
   git clears it away in time. Without git, it goes by the dates of the files.
 
+## Questions
+
+**My Claude Code usage limit ran out, and I did not use agentglide. Can I still
+continue in Codex or Antigravity?** Yes. In the same folder, run
+`npx agentglide from claude` and choose the tool. It reads the session that Claude Code
+has saved on your computer. [All the ways to continue after a limit][guide], compared.
+
+**How much does the next tool get?** A record, not the whole conversation: your first
+request and the latest twelve, the last messages, the task list, what failed, the edited
+files and the state of git. The code is in the folder.
+
+**Codex has `/import`. What is different?** `/import` brings chats from Claude Code into
+Codex, and that is enough if you move once. agentglide goes between any two of the
+three, Antigravity too, and brings the work back.
+
+**And tmux, or a session manager?** They show many agents side by side, and each one
+knows only its own work. agentglide is for one piece of work that moves between tools.
+
+**Does it get around usage limits?** No. Every tool uses your own plan. You see what is
+left of each.
+
+[guide]: https://agentglide.komiclabs.dev/claude-code-usage-limit
+
 ## Good to know
 
 - Two open tools work in the same folder. Let them work on the same files one after
   the other.
-- The next tool gets a record of the conversation, not all of it. The code is in the
-  folder.
 - An answer that you bring back is sent for you. You press enter yourself when you
   have unsent text there, or when the tool is an older version that does not report
   whether it is asking you something.
