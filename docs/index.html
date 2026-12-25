@@ -10,117 +10,178 @@
 <meta property="og:description" content="One key switches between them, and the next one continues the same work when you hit a usage limit. Free and open source.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://agentglide.komiclabs.dev/">
-<meta property="og:image" content="https://agentglide.komiclabs.dev/start.png">
+<meta property="og:image" content="https://agentglide.komiclabs.dev/card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#f69262">
+<link rel="icon" href="icon.png" sizes="180x180" type="image/png">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="preload" href="fonts/anek-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
+<noscript><style>.board, .hint { display: none; } .hero .hint + .small { margin-top: 18px; }</style></noscript>
 </head>
 <body>
-<nav class="top" aria-label="Pages">
-  <a class="name" href="./">agentglide</a>
-  <a href="claude-code-usage-limit">Usage limit reached?</a>
-  <a href="https://github.com/saurabh-iitrke/agentglide">GitHub</a>
-</nav>
+<header class="stage" data-in="claude">
+  <div class="door claude"><button type="button" data-to="claude"><span>Claude Code</span><small>limit reached</small></button></div>
+  <div class="door codex"><button type="button" data-to="codex"><span>Codex</span><small>89% left</small></button></div>
+  <div class="door agy"><button type="button" data-to="agy"><span>Antigravity</span><small>64% left</small></button></div>
+  <div class="inner">
+    <nav class="top" aria-label="Pages">
+      <a class="name" href="./"><svg viewBox="0 0 100 60" aria-hidden="true"><path d="M4 44Q34 8 96 6Q58 20 46 34Q30 34 4 44Z"/><path fill="#fff" d="M46 34Q58 20 96 6Q80 34 70 56Q62 38 46 34Z"/></svg>agentglide</a>
+      <a class="guide" href="claude-code-usage-limit">Usage limit reached?</a>
+      <a href="https://github.com/saurabh-iitrke/agentglide">GitHub</a>
+    </nav>
+    <div class="hero pair">
+      <div>
+        <h1>Claude Code, Codex and Antigravity in one terminal tab</h1>
+        <p class="lead">agentglide keeps all three open, and one key moves you between them. Your work comes along: the next tool knows what you asked for, what is done and what failed.</p>
+        <div class="run"><code>npx agentglide</code><button class="key" type="button" data-copy="npx agentglide" hidden>Copy</button></div>
+        <p class="small">Free and open source (MIT), for macOS and Linux. It runs the tools you already have, with your own accounts.</p>
+      </div>
+      <div class="try">
+        <div class="term asks">
+          <div class="tab"><i></i><i></i><i></i><span>~/workspace/pairwise</span><time>10:14</time></div>
+          <div class="screen"><div class="said"><p><b>Claude Code</b> <span class="dim">v2.1.358</span><br><span class="dim">Opus 5.6</span><br><span class="dim">~/workspace/pairwise</span></p><p class="ask">Now add discount codes: ten percent off with HELLO10.</p><p class="li">Three steps: the codes, the checkout, then the cart page. I start with the codes.</p><p class="li ok"><b>Write</b>(<u>src/codes.js</u>)</p><pre><span class="dim">⎿</span>  Wrote <b>5</b> lines to <b>src/codes.js</b>
+   <span class="dim">1</span> <span class="dim">// Discount codes: how much is off</span>
+   <span class="dim">2</span> <span class="red">export</span> const codes = [
+   <span class="dim">3</span>   { code: <span class="yellow">'HELLO10'</span>, percent: 10, uses: 100 },
+   <span class="dim">4</span>   { code: <span class="yellow">'FRIENDS'</span>, percent: 20, uses: 25 },
+   <span class="dim">5</span> ];</pre></div><div class="input"><span class="dim">❯</span></div><p class="mode"><span class="violet">⏵⏵ accept edits on</span> <span class="dim">(shift+tab to cycle)</span></p></div>
+          <div class="card" role="group" aria-label="Claude Code has reached its limit">
+            <p><b>Claude Code has reached its limit</b></p>
+            <p><span class="dim">It is back at 12:28. Nothing is lost.</span></p>
+            <div class="rows">
+              <button type="button" class="row codex on" data-to="codex"><b>Continue in Codex</b><span class="dim">GPT-6-Luna · xhigh</span><span class="left" style="--left:89%">89% left</span></button>
+              <button type="button" class="row agy" data-to="agy"><b>Continue in Antigravity</b><span class="dim"></span><span class="left" style="--left:64%">64% left</span></button>
+              <button type="button" class="row wait"><b>Wait for Claude Code</b><span class="dim"></span><span class="dim"><span class="wide">goes on by itself </span>at 12:28</span></button>
+            </div>
+            <p class="help"><b>↑ ↓</b> <span class="dim">move</span>  <b>enter</b> <span class="dim">choose</span>  <b>esc</b> <span class="dim">close</span></p>
+          </div>
+          <div class="foot"><span class="wide"><b>agentglide</b>  </span>limit reached  <span class="dim">│</span>  <b>ctrl + space</b> <span class="dim">menu</span></div>
+        </div>
+        <button class="board" type="button" aria-label="ctrl + space: open the menu"><span class="key">ctrl</span><span class="key">space</span></button>
+        <p class="hint" aria-live="polite">Claude Code has reached its limit. Choose who goes on.</p>
+        <p class="small">A replay with the real menus. The usage limit is simulated.</p>
+      </div>
+    </div>
+  </div>
+</header>
+
 <main>
-<h1>Claude Code, Codex and Antigravity in one terminal tab</h1>
-<div class="text">
-  <p class="lead">agentglide keeps all three open, and one key moves you between them. Your work comes along: the next tool knows what you asked for, what is done and what failed.</p>
-  <div class="run"><code>npx agentglide</code><button type="button" hidden>Copy</button></div>
-  <p class="quiet">Free and open source (MIT), for macOS and Linux. It runs the tools you already have, with your own accounts.</p>
-</div>
+<section class="inner">
+  <h2>What it is good for</h2>
 
-<figure>
-  <svg class="map wide" viewBox="0 0 1080 318" role="img" aria-labelledby="mapname">
-    <title id="mapname">How one piece of work moves between the tools: Claude Code writes the shop, Antigravity makes the photos, Codex finds a bug, Claude Code fixes it, and when Claude Code reaches its usage limit, Codex carries on.</title>
-    <defs><linearGradient id="along" gradientUnits="userSpaceOnUse" x1="156" y1="0" x2="1074" y2="0">
-      <stop offset="0" style="stop-color:var(--claude)"/><stop offset=".168" style="stop-color:var(--claude)"/>
-      <stop offset=".255" style="stop-color:var(--agy)"/><stop offset=".407" style="stop-color:var(--agy)"/>
-      <stop offset=".495" style="stop-color:var(--codex)"/><stop offset=".614" style="stop-color:var(--codex)"/>
-      <stop offset=".702" style="stop-color:var(--claude)"/><stop offset=".838" style="stop-color:var(--claude)"/>
-      <stop offset=".925" style="stop-color:var(--codex)"/><stop offset="1" style="stop-color:var(--codex)"/>
-    </linearGradient></defs>
-    <text class="tool" x="0" y="68">Claude Code</text><text class="tool" x="0" y="168">Codex</text><text class="tool" x="0" y="268">Antigravity</text>
-    <path class="rail" d="M150 62H1080M150 162H1080M150 262H1080"/>
-    <path class="work" pathLength="1" stroke="url(#along)" d="M156 62H300C355 62 345 262 400 262H520C575 262 565 162 620 162H710C765 162 755 62 810 62H915C970 62 960 162 1015 162H1074"/>
-    <path class="full" d="M915 44V80"/>
-    <circle class="stop" cx="228" cy="62" r="8"/><circle class="stop" cx="460" cy="262" r="8"/><circle class="stop" cx="665" cy="162" r="8"/><circle class="stop" cx="838" cy="62" r="8"/><circle class="stop" cx="1040" cy="162" r="8"/>
-    <g text-anchor="middle"><text x="228" y="32">writes the shop</text><text x="460" y="304">makes the photos</text><text x="665" y="132">finds a bug</text><text x="838" y="32">fixes it</text><text x="930" y="32">usage limit</text></g>
-    <text x="1080" y="200" text-anchor="end">carries on</text>
-    <text x="374" y="140">ctrl + space</text>
-  </svg>
-  <svg class="map tall" viewBox="0 0 360 632" role="img" aria-labelledby="mapname">
-    <defs><linearGradient id="down" gradientUnits="userSpaceOnUse" x1="0" y1="100" x2="0" y2="620">
-      <stop offset="0" style="stop-color:var(--claude)"/><stop offset=".108" style="stop-color:var(--claude)"/>
-      <stop offset=".242" style="stop-color:var(--agy)"/><stop offset=".335" style="stop-color:var(--agy)"/>
-      <stop offset=".454" style="stop-color:var(--codex)"/><stop offset=".527" style="stop-color:var(--codex)"/>
-      <stop offset=".646" style="stop-color:var(--claude)"/><stop offset=".788" style="stop-color:var(--claude)"/>
-      <stop offset=".915" style="stop-color:var(--codex)"/><stop offset="1" style="stop-color:var(--codex)"/>
-    </linearGradient></defs>
-    <text class="tool" transform="translate(28 82) rotate(-32)">Claude Code</text><text class="tool" transform="translate(88 82) rotate(-32)">Codex</text><text class="tool" transform="translate(148 82) rotate(-32)">Antigravity</text>
-    <path class="rail" d="M30 94V632M90 94V632M150 94V632"/>
-    <path class="work" pathLength="1" stroke="url(#down)" d="M30 100V150C30 195 150 185 150 230V270C150 308 90 302 90 340V370C90 408 30 402 30 440V505C30 545 90 540 90 580V620"/>
-    <path class="full" d="M14 505H46"/>
-    <circle class="stop" cx="30" cy="126" r="8"/><circle class="stop" cx="150" cy="250" r="8"/><circle class="stop" cx="90" cy="355" r="8"/><circle class="stop" cx="30" cy="462" r="8"/><circle class="stop" cx="90" cy="602" r="8"/>
-    <g><text x="186" y="132">writes the shop</text><text x="186" y="194">ctrl + space</text><text x="186" y="256">makes the photos</text><text x="186" y="361">finds a bug</text><text x="186" y="468">fixes it</text><text x="186" y="511">usage limit</text><text x="186" y="608">carries on</text></g>
-  </svg>
-  <figcaption>One online shop, three tools: this is the session from the demo below. A thin line is a tool that stays open while you work in another. The usage limit in the demo is simulated.</figcaption>
-</figure>
+  <div class="pair">
+    <div class="words">
+      <h3>Continue when Claude Code hits its usage limit</h3>
+      <p>A menu opens by itself. Choose Codex or Antigravity, and it goes on with the same task. When the limit ends, Claude Code gets the work back, with what has changed since.</p>
+      <p>It also works if you hit the limit without agentglide: <a href="claude-code-usage-limit">all the ways to continue, compared</a>.</p>
+    </div>
+    <figure>
+      <div class="pane record"><div class="sheet"><p>1225-101429-work.md</p><pre><b># Now add discount codes: ten percent off with HELLO10.</b>
 
-<div class="text">
-<h2>What it is good for</h2>
-<h3>Continue when Claude Code hits its usage limit</h3>
-<p>A menu opens by itself. Choose Codex or Antigravity, and it goes on with the same task. When the limit ends, Claude Code gets the work back, with what has changed since. It also works if you hit the limit without agentglide: <a href="claude-code-usage-limit">all the ways to continue, compared</a>.</p>
-<h3>Let another model check the changes</h3>
-<p>Choose “Check my changes”. GPT in Codex, for example, looks for mistakes in what Claude wrote, while you stay where you are. You bring its answer back to Claude Code, which fixes what is right.</p>
-<h3>Use the right model for each job</h3>
-<p>Let Claude write the code, Gemini make the pictures and GPT read it all once more. You choose the tool, its model and its effort in one menu.</p>
-</div>
+<b>## Original request</b>
+Now add discount codes: ten percent off with HELLO10.
 
-<figure class="demo">
-  <img src="demo.gif" width="540" height="675" loading="lazy" alt="Claude Code builds a sneaker shop, a Gemini model in Antigravity makes its photos, GPT in Codex finds an expensive bug, and Claude Code fixes it, all in one terminal tab">
-  <figcaption>31 seconds. Claude Code builds the shop, Gemini makes the photos, GPT finds a bug that makes customers pay twice.</figcaption>
-</figure>
+<b>## Claude Code's last message</b>
+The codes are ready. Next: the checkout.
 
-<h2>The keys</h2>
-<table class="keys">
-  <tr><th scope="row"><kbd>ctrl + space</kbd></th><td>opens the menu: your tools, what they are doing and how much usage is left</td></tr>
-  <tr><th scope="row"><kbd>ctrl + space + space</kbd></th><td>jumps to your other tool: keep holding ctrl and press space twice</td></tr>
-</table>
+<b>## Files edited</b>
+- src/codes.js
 
-<div class="text">
-<h2>Questions</h2>
-<h3>Do I need all three tools?</h3>
-<p>No. One is enough to start, and two to move work between them. agentglide does not bring any of them: it runs the ones you have installed.</p>
-<h3>Does it get around usage limits?</h3>
-<p>No. Every tool uses your own plan. agentglide shows what is left of each and helps you use the one that still has some.</p>
-<h3>Does it use my Claude sign-in in other tools?</h3>
-<p>No. It starts the real Claude Code, Codex and Antigravity, and each one uses its own sign-in. agentglide never reads your login tokens.</p>
-<h3>How much does the next tool get?</h3>
-<p>A record, not the whole conversation: your first request and the latest twelve, the last messages, the task list, what failed, the edited files and the state of git. The code itself is in the folder. No model writes the record, so it works when nothing is left.</p>
-<h3>Where does my work go?</h3>
-<p>agentglide has no server. The record is a file on your computer. The tool that takes over reads it, so the company behind that tool gets it. Text that looks like a key or password is taken out, but a pattern can miss one, so you can read the record first.</p>
-<h3>How is it different from tmux or a session manager?</h3>
-<p>They show many agents side by side, and each one knows only its own work. agentglide is for one piece of work that moves between tools.</p>
-<h3>Does it run on Windows?</h3>
-<p>Not yet. If you need it, <a href="https://github.com/saurabh-iitrke/agentglide/issues">say so on GitHub</a>.</p>
+<b>## Now</b>
+1. Check the current state of the files. They count more than this record.
+2. Say in two or three lines what is done and what comes next.
+3. Do that next step.</pre></div></div>
+      <figcaption>The next tool reads this record first. It is shortened here, and no model writes it.</figcaption>
+    </figure>
+  </div>
 
-<h2>Install</h2>
-<p>Try it with <code>npx agentglide</code>. To keep it as a command, use <code>npm install -g agentglide</code>, <code>uv tool install agentglide</code> or <code>pipx install agentglide</code>. The <a href="https://github.com/saurabh-iitrke/agentglide#readme">README</a> has the rest: all commands, what it reads and keeps, and how to build it.</p>
-</div>
+  <div class="pair">
+    <div class="words">
+      <h3>Let another model check the changes</h3>
+      <p>Choose “Check my changes”. GPT in Codex, for example, looks for mistakes in what Claude wrote, while you stay where you are. You bring its answer back to Claude Code, which fixes what is right.</p>
+    </div>
+    <figure>
+      <div class="pane check">
+        <img src="shop-declined.jpg" width="1280" height="565" loading="lazy" alt="The checkout of a sneaker shop says: The payment was declined. Your cart is kept, so you can try again.">
+        <div class="term"><div class="screen"><p class="li small-dot">I found three issues, most serious first:</p><p class="in"><span class="red">1. [P1, when a real payment provider is connected] An uncertain payment result is treated as a confirmed decline.</span></p></div></div>
+      </div>
+      <figcaption>What Codex found in the demo shop: the bank had taken the money, but its answer got lost. The shop said “declined”, and customers would have paid twice.</figcaption>
+    </figure>
+  </div>
+
+  <div class="pair">
+    <div class="words">
+      <h3>Use the right model for each job</h3>
+      <p>Let Claude write the code, Gemini make the pictures and GPT read it all once more. You choose the tool, its model and its effort in one menu.</p>
+    </div>
+    <figure>
+      <div class="pane slide" style="--at: 50%">
+        <div class="shop">
+          <img src="shop-before.jpg" width="1280" height="659" loading="lazy" alt="The sneaker shop as Claude Code built it, with grey boxes for the photos">
+          <img src="shop-photos.jpg" width="1280" height="659" loading="lazy" alt="The same shop with the photos that Gemini made in Antigravity">
+          <input type="range" min="0" max="100" value="50" aria-label="Slide between the shop without and with photos">
+          <span class="key" aria-hidden="true">◂ ▸</span>
+        </div>
+        <div class="term"><div class="card">
+          <p class="title"><b>Model for Antigravity</b><span class="dim">usage left</span></p>
+          <div class="rows">
+            <div class="row plain on"><b>Gemini Neon</b><span class="dim"></span><span>100%</span></div>
+            <div class="row plain"><b>Gemini Carbon</b><span class="dim"></span><span>100%</span></div>
+            <div class="row plain"><b>Gemini Helium</b><span class="dim"></span><span>100%</span></div>
+          </div>
+          <p class="effort"><span>Effort</span><span class="dim">low</span><span class="dim">medium</span><b>high</b><span class="dim">xhigh</span></p>
+        </div></div>
+      </div>
+      <figcaption>Claude Code built the shop and left grey boxes. Gemini filled them with photos.</figcaption>
+    </figure>
+  </div>
+
+  <div class="pair">
+    <div class="words">
+      <h3>Watch a whole session</h3>
+      <p>31 seconds, no sound. Claude Code builds the shop, Gemini makes the photos, GPT finds the bug and Claude Code fixes it, all in one terminal tab.</p>
+    </div>
+    <figure class="film">
+      <video width="1080" height="1350" poster="demo.jpg" preload="none" playsinline muted controls aria-label="Claude Code builds a sneaker shop, a Gemini model in Antigravity makes its photos, GPT in Codex finds an expensive bug, and Claude Code fixes it"><source src="demo.mp4" type="video/mp4"></video>
+      <button class="key play" type="button" hidden>Play</button>
+    </figure>
+  </div>
+</section>
+
+<section class="inner start">
+  <h2>Start</h2>
+  <ol>
+    <li><div class="run"><code>npx agentglide</code><button class="key" type="button" data-copy="npx agentglide" hidden>Copy</button></div><p>Run it in your project folder. It asks which tool you want to begin with.</p></li>
+    <li><div class="keys"><span class="key">ctrl</span><span class="key wide">space</span></div><p><b>ctrl + space</b> opens the menu: your tools, what they are doing and how much usage is left.</p></li>
+    <li><div class="keys"><span class="key">ctrl</span><span class="key">space</span><span class="key">space</span></div><p><b>ctrl + space + space</b> jumps to your other tool: keep holding ctrl and press space twice.</p></li>
+  </ol>
+  <p class="more">To keep it as a command, use <code>npm install -g agentglide</code>, <code>uv tool install agentglide</code> or <code>pipx install agentglide</code>. The <a href="https://github.com/saurabh-iitrke/agentglide#readme">README</a> has the rest: all commands, what it reads and keeps, and how to build it.</p>
+</section>
+
+<section class="inner">
+  <h2>Questions</h2>
+  <div class="asked">
+    <div><h3>Do I need all three tools?</h3><p>No. One is enough to start, and two to move work between them. agentglide does not bring any of them: it runs the ones you have installed.</p></div>
+    <div><h3>Does it get around usage limits?</h3><p>No. Every tool uses your own plan. agentglide shows what is left of each and helps you use the one that still has some.</p></div>
+    <div><h3>Does it use my Claude sign-in in other tools?</h3><p>No. It starts the real Claude Code, Codex and Antigravity, and each one uses its own sign-in. agentglide never reads your login tokens.</p></div>
+    <div><h3>How much does the next tool get?</h3><p>A record, not the whole conversation: your first request and the latest twelve, the last messages, the task list, what failed, the edited files and the state of git. The code itself is in the folder. No model writes the record, so it works when nothing is left.</p></div>
+    <div><h3>Where does my work go?</h3><p>agentglide has no server. The record is a file on your computer. The tool that takes over reads it, so the company behind that tool gets it. Text that looks like a key or password is taken out, but a pattern can miss one, so you can read the record first.</p></div>
+    <div><h3>How is it different from tmux or a session manager?</h3><p>They show many agents side by side, and each one knows only its own work. agentglide is for one piece of work that moves between tools.</p></div>
+    <div><h3>Does it run on Windows?</h3><p>Not yet. If you need it, <a href="https://github.com/saurabh-iitrke/agentglide/issues">say so on GitHub</a>.</p></div>
+  </div>
+</section>
 </main>
+
 <footer class="end">
-  <p><a href="https://github.com/saurabh-iitrke/agentglide">GitHub</a><a href="https://www.npmjs.com/package/agentglide">npm</a><a href="https://pypi.org/project/agentglide/">PyPI</a><a href="claude-code-usage-limit">Usage limit reached?</a></p>
-  <p class="quiet">An independent project, not made or endorsed by Anthropic, Google or OpenAI. Before version 0.3 it was called modelbaton.</p>
+  <div class="inner">
+    <p><a href="https://github.com/saurabh-iitrke/agentglide">GitHub</a> <a href="https://www.npmjs.com/package/agentglide">npm</a> <a href="https://pypi.org/project/agentglide/">PyPI</a> <a href="claude-code-usage-limit">Usage limit reached?</a></p>
+    <p class="small">An independent project, not made or endorsed by Anthropic, Google or OpenAI. Before version 0.3 it was called modelbaton.</p>
+  </div>
 </footer>
-<script>
-const copy = document.querySelector('.run button')
-if (navigator.clipboard) {
-  copy.hidden = false
-  copy.onclick = async () => {
-    await navigator.clipboard.writeText('npx agentglide')
-    copy.textContent = 'Copied'
-    setTimeout(() => copy.textContent = 'Copy', 2000)
-  }
-}
-</script>
+<script src="site.js"></script>
 </body>
 </html>

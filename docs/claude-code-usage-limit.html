@@ -10,97 +10,127 @@
 <meta property="og:description" content="Four ways to go on with the same task, what each one brings along, and which one to take.">
 <meta property="og:type" content="article">
 <meta property="og:url" content="https://agentglide.komiclabs.dev/claude-code-usage-limit">
-<meta property="og:image" content="https://agentglide.komiclabs.dev/start.png">
+<meta property="og:image" content="https://agentglide.komiclabs.dev/card.png">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#f69262">
+<link rel="icon" href="icon.png" sizes="180x180" type="image/png">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="preload" href="fonts/anek-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<nav class="top" aria-label="Pages">
-  <a class="name" href="./">agentglide</a>
-  <a href="https://github.com/saurabh-iitrke/agentglide">GitHub</a>
-</nav>
-<main>
-<h1 class="long">Claude Code usage limit reached? How to continue in Codex or Antigravity</h1>
-<div class="text">
-  <p class="lead">Nothing is lost. Your code is in the folder, and Claude Code has saved the conversation on your computer. You can wait for the reset, or go on with the same task now in another tool.</p>
-  <p>There are four ways, and each brings something different along. I make agentglide, the third one, so read that part with this in mind.</p>
-</div>
+<header class="stage" data-in="claude">
+  <div class="door claude"><p><span>Claude Code</span><small>limit reached</small></p></div>
+  <div class="door codex"><p><span>Codex</span></p></div>
+  <div class="door agy"><p><span>Antigravity</span></p></div>
+  <div class="inner">
+    <nav class="top" aria-label="Pages">
+      <a class="name" href="./"><svg viewBox="0 0 100 60" aria-hidden="true"><path d="M4 44Q34 8 96 6Q58 20 46 34Q30 34 4 44Z"/><path fill="#fff" d="M46 34Q58 20 96 6Q80 34 70 56Q62 38 46 34Z"/></svg>agentglide</a>
+      <a href="https://github.com/saurabh-iitrke/agentglide">GitHub</a>
+    </nav>
+    <div class="opening">
+      <h1><span>Claude Code usage limit reached?</span> <span>How to continue in Codex or Antigravity</span></h1>
+      <p class="lead">Nothing is lost. Your code is in the folder, and Claude Code has saved the conversation on your computer. You can wait for the reset, or go on with the same task now in another tool.</p>
+    </div>
+  </div>
+</header>
 
-<div class="wrap" tabindex="0" role="region" aria-label="The four ways compared">
-<table class="ways">
-  <thead><tr><th scope="col">Way</th><th scope="col">Goes on in</th><th scope="col">What comes along</th><th scope="col">Back to Claude Code later</th></tr></thead>
-  <tbody>
-  <tr><th scope="row">Wait for the reset</th><td>Claude Code</td><td>everything</td><td>you never leave</td></tr>
-  <tr><th scope="row"><code>/import</code> in Codex</th><td>Codex</td><td>the chat, and your setup if you want</td><td>not built in</td></tr>
-  <tr><th scope="row">agentglide</th><td>Codex or Antigravity</td><td>a record of the work: requests, last messages, tasks, failures, files, git</td><td>yes, with what has changed since</td></tr>
-  <tr><th scope="row">A note by hand</th><td>any tool</td><td>what you write down</td><td>with another note</td></tr>
-  </tbody>
-</table>
-</div>
+<main class="inner guide">
+  <p class="intro">There are four ways, and each brings something different along. I make agentglide, the third one, so read that part with this in mind.</p>
+  <table class="ways">
+    <thead><tr><th scope="col">Way</th><th scope="col">Goes on in</th><th scope="col">What comes along</th><th scope="col">Back to Claude Code later</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Wait for the reset</th><td data-head="Goes on in"><b class="in-claude">Claude Code</b></td><td data-head="What comes along">everything</td><td data-head="Back later">you never leave</td></tr>
+      <tr><th scope="row"><code>/import</code> in Codex</th><td data-head="Goes on in"><b class="in-codex">Codex</b></td><td data-head="What comes along">the chat, and your setup if you want</td><td data-head="Back later">not built in</td></tr>
+      <tr><th scope="row">agentglide</th><td data-head="Goes on in"><b class="in-codex">Codex</b> or <b class="in-agy">Antigravity</b></td><td data-head="What comes along">a record of the work: requests, last messages, tasks, failures, files, git</td><td data-head="Back later">yes, with what has changed since</td></tr>
+      <tr><th scope="row">A note by hand</th><td data-head="Goes on in">any tool</td><td data-head="What comes along">what you write down</td><td data-head="Back later">with another note</td></tr>
+    </tbody>
+  </table>
 
-<div class="text">
-<h2>Wait for the reset</h2>
-<p>The message says when it is: <code>You've hit your session limit · resets 3:45pm</code>. If that is soon, wait, and keep the session open. Since version 2.1.234, Claude Code <a href="https://code.claude.com/docs/en/interactive-mode#wait-for-a-usage-limit-to-reset">goes on by itself after the reset</a>.</p>
-<p>If the message names a model, as in <code>You've hit your Opus limit</code>, you don't have to wait at all. <a href="https://code.claude.com/docs/en/errors#youve-hit-your-session-limit">Only that model is used up</a>: choose another one with <code>/model</code>.</p>
-<p>Do you go on in another tool in the meantime? Then press esc in Claude Code first, so that it does not start on the same files again after the reset.</p>
-
-<h2>Import the chat into Codex</h2>
-<p>Codex can take over a Claude Code chat. This is built in, so there is nothing to install.</p>
-<ol>
-  <li>Open <code>codex</code> in the same folder.</li>
-  <li>Type <code>/import</code> and choose Claude Code.</li>
-  <li>Select the chat. <a href="https://learn.chatgpt.com/docs/import">Codex offers up to 50 from the last 30 days</a>.</li>
-  <li>Open the imported chat and write: “Look at the files and at git status first. Then do the next step.”</li>
-</ol>
-<p>It goes one way. Claude Code has an <code>/import</code> too, but that <a href="https://code.claude.com/docs/en/commands">brings your setup from Codex</a>, not a chat. Antigravity cannot import a Claude Code chat yet: <a href="https://github.com/google-antigravity/antigravity-cli/issues/567">the request for it is open</a>.</p>
-
-<h2>Continue in Codex or Antigravity with agentglide</h2>
-<p>agentglide is a free, open source tool for macOS and Linux that runs Claude Code, Codex and Antigravity in one terminal tab. You don't need to have used it before the limit: it reads the session that Claude Code has saved.</p>
-<ol>
-  <li>In the same folder, run <code>npx agentglide from claude</code>.</li>
-  <li>Choose Codex or Antigravity. It gets a record of your session, checks the files and does the next step.</li>
-  <li>When the limit has ended, press <kbd>ctrl + space</kbd> and choose Claude Code. It gets the work back, with what has changed since.</li>
-</ol>
-<p>The record is not the whole conversation. It has your first request and the latest twelve, the last messages, the task list, what failed, the edited files and the state of git. To read it before another tool does, run <code>npx agentglide brief claude</code>.</p>
-<p>If you start Claude Code inside agentglide from the beginning, the menu opens by itself at the limit, and Claude Code does not go on by itself behind your back.</p>
-</div>
-<figure class="shot">
-  <img src="start.png" width="1228" height="708" loading="lazy" alt="agentglide's start screen: continue the last session, or start something new in Claude Code, Codex or Antigravity, with the usage that is left of each">
-  <figcaption>agentglide shows what is left of each plan before you choose.</figcaption>
-</figure>
-
-<div class="text">
-<h2>Write a note by hand</h2>
-<p>This works with every tool, and when you may not install anything. At the limit Claude cannot write the note any more, so it's up to you. Four things are enough:</p>
-<ul>
-  <li>what you want in the end</li>
-  <li>what is done, and in which files</li>
-  <li>what comes next</li>
-  <li>what you tried that did not work</li>
-</ul>
-<p>Save it as <code>HANDOFF.md</code> in the project, and tell the next tool to read it and <code>git diff</code> first. If you see a limit coming, ask Claude for this note while it still answers.</p>
-
-<h2>Which one should you take?</h2>
-<ul>
-  <li>The limit resets soon: wait.</li>
-  <li>You move to Codex once and stay there: <code>/import</code>.</li>
-  <li>You want Antigravity, or Claude Code again later, or you hit limits often: agentglide.</li>
-  <li>You use another tool, or cannot install anything: a note.</li>
-</ul>
-
-<h2>Before the next tool starts</h2>
-<ul>
-  <li>Run <code>git status</code>, and commit what already works.</li>
-  <li>Tell the next tool that the files count more than any note. Claude may have stopped in the middle of a change.</li>
-  <li>Let only one tool at a time work on the same files.</li>
-  <li>The company behind the next tool sees what you hand over. Look for keys and passwords in it first.</li>
-</ul>
-<p class="quiet">Written on 25 December 2026. The agentglide steps were tried with Claude Code 2.1.358, Codex 0.180.0-alpha.5 and Antigravity 1.6.4 on macOS. The rest is from the official pages linked above, read on the same day.</p>
-</div>
+  <section class="pair">
+    <h2>Wait for the reset</h2>
+    <div class="text">
+      <p>The message says when it is: <code>You've hit your session limit · resets 3:45pm</code>. If that is soon, wait, and keep the session open. Since version 2.1.234, Claude Code <a href="https://code.claude.com/docs/en/interactive-mode#wait-for-a-usage-limit-to-reset">goes on by itself after the reset</a>.</p>
+      <p>If the message names a model, as in <code>You've hit your Opus limit</code>, you don't have to wait at all. <a href="https://code.claude.com/docs/en/errors#youve-hit-your-session-limit">Only that model is used up</a>: choose another one with <code>/model</code>.</p>
+      <p>Do you go on in another tool in the meantime? Then press esc in Claude Code first, so that it does not start on the same files again after the reset.</p>
+    </div>
+  </section>
+  <section class="pair">
+    <h2>Import the chat into Codex</h2>
+    <div class="text">
+      <p>Codex can take over a Claude Code chat. This is built in, so there is nothing to install.</p>
+      <ol>
+        <li>Open <code>codex</code> in the same folder.</li>
+        <li>Type <code>/import</code> and choose Claude Code.</li>
+        <li>Select the chat. <a href="https://learn.chatgpt.com/docs/import">Codex offers up to 50 from the last 30 days</a>.</li>
+        <li>Open the imported chat and write: “Look at the files and at git status first. Then do the next step.”</li>
+      </ol>
+      <p>It goes one way. Claude Code has an <code>/import</code> too, but that <a href="https://code.claude.com/docs/en/commands">brings your setup from Codex</a>, not a chat. Antigravity cannot import a Claude Code chat yet: <a href="https://github.com/google-antigravity/antigravity-cli/issues/567">the request for it is open</a>.</p>
+    </div>
+  </section>
+  <section class="pair">
+    <h2>Continue in Codex or Antigravity with agentglide</h2>
+    <div class="text">
+      <p>agentglide is a free, open source tool for macOS and Linux that runs Claude Code, Codex and Antigravity in one terminal tab. You don't need to have used it before the limit: it reads the session that Claude Code has saved.</p>
+      <ol>
+        <li>In the same folder, run this:
+          <div class="run"><code>npx agentglide from claude</code><button class="key" type="button" data-copy="npx agentglide from claude" hidden>Copy</button></div></li>
+        <li>Choose Codex or Antigravity. It gets a record of your session, checks the files and does the next step.</li>
+        <li>When the limit has ended, press <kbd>ctrl + space</kbd> and choose Claude Code. It gets the work back, with what has changed since.</li>
+      </ol>
+      <p>The record is not the whole conversation. It has your first request and the latest twelve, the last messages, the task list, what failed, the edited files and the state of git. To read it before another tool does, run <code>npx agentglide brief claude</code>.</p>
+      <p>If you start Claude Code inside agentglide from the beginning, the menu opens by itself at the limit, and Claude Code does not go on by itself behind your back.</p>
+      <figure>
+        <img src="start.png" width="1228" height="708" loading="lazy" alt="agentglide's start screen: continue the last session, or start something new in Claude Code, Codex or Antigravity, with the usage that is left of each">
+        <figcaption>agentglide shows what is left of each plan before you choose.</figcaption>
+      </figure>
+    </div>
+  </section>
+  <section class="pair">
+    <h2>Write a note by hand</h2>
+    <div class="text">
+      <p>This works with every tool, and when you may not install anything. At the limit Claude cannot write the note any more, so it's up to you. Four things are enough:</p>
+      <ul>
+        <li>what you want in the end</li>
+        <li>what is done, and in which files</li>
+        <li>what comes next</li>
+        <li>what you tried that did not work</li>
+      </ul>
+      <p>Save it as <code>HANDOFF.md</code> in the project, and tell the next tool to read it and <code>git diff</code> first. If you see a limit coming, ask Claude for this note while it still answers.</p>
+    </div>
+  </section>
+  <section class="pair">
+    <h2>Which one should you take?</h2>
+    <div class="text">
+      <ul>
+        <li>The limit resets soon: wait.</li>
+        <li>You move to Codex once and stay there: <code>/import</code>.</li>
+        <li>You want Antigravity, or Claude Code again later, or you hit limits often: agentglide.</li>
+        <li>You use another tool, or cannot install anything: a note.</li>
+      </ul>
+    </div>
+  </section>
+  <section class="pair">
+    <h2>Before the next tool starts</h2>
+    <div class="text">
+      <ul>
+        <li>Run <code>git status</code>, and commit what already works.</li>
+        <li>Tell the next tool that the files count more than any note. Claude may have stopped in the middle of a change.</li>
+        <li>Let only one tool at a time work on the same files.</li>
+        <li>The company behind the next tool sees what you hand over. Look for keys and passwords in it first.</li>
+      </ul>
+    </div>
+  </section>
+  <p class="small written">Written on 25 December 2026. The agentglide steps were tried with Claude Code 2.1.358, Codex 0.180.0-alpha.5 and Antigravity 1.6.4 on macOS. The rest is from the official pages linked above, read on the same day.</p>
 </main>
+
 <footer class="end">
-  <p><a href="./">agentglide</a><a href="https://github.com/saurabh-iitrke/agentglide">GitHub</a><a href="https://www.npmjs.com/package/agentglide">npm</a><a href="https://pypi.org/project/agentglide/">PyPI</a></p>
-  <p class="quiet">agentglide is an independent project, not made or endorsed by Anthropic, Google or OpenAI.</p>
+  <div class="inner">
+    <p><a href="./">agentglide</a> <a href="https://github.com/saurabh-iitrke/agentglide">GitHub</a> <a href="https://www.npmjs.com/package/agentglide">npm</a> <a href="https://pypi.org/project/agentglide/">PyPI</a></p>
+    <p class="small">agentglide is an independent project, not made or endorsed by Anthropic, Google or OpenAI.</p>
+  </div>
 </footer>
+<script src="site.js"></script>
 </body>
 </html>
