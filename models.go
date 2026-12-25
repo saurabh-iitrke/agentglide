@@ -280,7 +280,7 @@ func (h *Host) uses(t *Tool) (m model, effort string, ok bool) {
 	var now inUse
 	if h.kid(t) != nil && readJSON(inUsePath(h.run, t), &now) {
 		if m, ok = o.find(now.Model); !ok {
-			m.Name = now.Name
+			m.ID, m.Name = now.Model, now.Name
 		}
 		return m, now.Effort, m.Name != ""
 	}

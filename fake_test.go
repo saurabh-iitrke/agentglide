@@ -47,6 +47,7 @@ type fake struct {
 	resumed                bool
 	keys                   chan []byte
 	early                  []byte
+	loaded                 bool
 }
 
 func home(name string) string { return filepath.Join(os.Getenv("HOME"), name) }
@@ -244,6 +245,9 @@ func (f *fake) play(args []string) int {
 	go footer()
 	f.is("idle")
 	f.report("idle")
+	if f.Tool == antigravity {
+		f.report("idle")
+	}
 	if prompt != "" && f.told("deaf") == "" {
 		f.message(prompt)
 	}
@@ -393,6 +397,11 @@ func (f *fake) report(state string) {
 		in["model"] = object{"id": map[string]string{"big": "claude-big-6[1m]", "small": "claude-small-6"}[f.model], "display_name": "A model"}
 		in["effort"] = object{"level": f.effort}
 	case antigravity:
+		if !f.loaded { // at first it has only the name of its model, and no limits
+			f.loaded = true
+			in["model"] = object{"id": "Gemini Neon (High)", "display_name": "Gemini Neon (High)"}
+			break
+		}
 		_, level, _ := strings.Cut(strings.TrimPrefix(f.model, "gemini-4-"), "-")
 		in["model"] = object{"id": f.model, "display_name": "Gemini", "effort": level}
 		in["quota"] = object{"gemini-5h": object{"remaining_fraction": 1 - f.used()/100, "reset_time": time.Unix(f.reset(), 0).UTC()}}

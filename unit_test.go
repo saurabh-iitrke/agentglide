@@ -477,6 +477,24 @@ func TestLimitsOfARunningTool(t *testing.T) {
 	check("another model", reported(run, antigravity, shows(agyOther, 40, 10)), agyOther, 10)
 	check("after a reply", reported(run, antigravity, shows(agyOther, 40, 15)), agyOther, 15)
 	check("in another run", usageIn(t.TempDir(), antigravity), agyOther, 15)
+	check("no model yet", reported(run, antigravity, shows(agyGroup(""), 40, 16)), agyOther, 16)
+	check("no model yet, in another run", usageIn(t.TempDir(), antigravity), agyOther, 16)
+}
+
+// For its first seconds Antigravity gives the name of its model in place of the ID.
+func TestModelByItsName(t *testing.T) {
+	installed(t, "agy")
+	later := time.Now().Unix() + 3600
+	saveUsage(antigravity, Usage{Active: agyGemini, Updated: time.Now().Unix(), Windows: []Window{{agyGemini, "5h", 3, later}, {agyOther, "week", 50, later}}})
+	writeJSON(offerPath(antigravity), offer{Own: use{"gemini-4-neon", "high"}, Models: []model{{ID: "gemini-4-neon", Name: "Gemini Neon", Levels: efforts[1:4]}, {ID: "claude-big", Name: "Claude Big"}}})
+	h := openTool(t, antigravity, 100, 40)
+	for _, now := range []inUse{{}, {use{"Gemini Neon (High)", ""}, "Gemini Neon (High)"}, {use{"gemini-4-neon", "high"}, "Gemini Neon (High)"}, {use{"claude-big", ""}, "Claude Big"}, {use{"Claude Big", ""}, "Claude Big"}} {
+		noteModel(h.run, antigravity, now)
+		want := pick(strings.HasPrefix(now.Name, "Claude"), "50% usage left", "97% usage left")
+		if l := h.line(); !strings.Contains(l, want) {
+			t.Errorf("with %q the line has no %q: %q", now.Model, want, l)
+		}
+	}
 }
 
 // Whether a tool that refused can be used again.

@@ -146,8 +146,11 @@ func (u Usage) left(now int64) (percent float64, ok bool) {
 }
 
 // add puts a newer reading over an older one. Windows that the newer source
-// does not mention are kept until they reset.
+// does not mention are kept until they reset, and so is the model's group.
 func (u Usage) add(n Usage) Usage {
+	if n.Active == "" {
+		n.Active = u.Active
+	}
 	for _, w := range u.live(n.Updated) {
 		if !slices.ContainsFunc(n.Windows, func(x Window) bool { return x.Group == w.Group && x.Name == w.Name }) {
 			n.Windows = append(n.Windows, w)

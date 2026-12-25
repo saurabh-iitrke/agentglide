@@ -104,6 +104,9 @@ func agyLimits(ctx context.Context, t *Tool) (Usage, error) {
 
 // agyGroup is the set of limits that a model draws on.
 func agyGroup(model string) string {
+	if model == "" {
+		return "" // it is not known
+	}
 	if strings.HasPrefix(strings.ToLower(model), "gemini") {
 		return agyGemini
 	}
