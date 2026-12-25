@@ -15,7 +15,7 @@ import (
 )
 
 // ownStatusLine finds the status line command the user has set for a tool, so
-// modelbaton can keep it.
+// agentglide can keep it.
 func ownStatusLine(t *Tool, project string) string {
 	files := []string{filepath.Join(agyConfig(), "settings.json")}
 	if t == claude {
@@ -85,7 +85,7 @@ func (in statusInput) usage(t *Tool) Usage {
 	return u
 }
 
-// runStatus is the status line command modelbaton gives Claude Code and
+// runStatus is the status line command agentglide gives Claude Code and
 // Antigravity. It records what the tool reports and shows the user's own line.
 func runStatus(t *Tool, run string) {
 	raw, _ := io.ReadAll(os.Stdin)
@@ -103,7 +103,7 @@ func runStatus(t *Tool, run string) {
 		cancel()
 	}
 	if _, err := os.Stat(run); err != nil {
-		return // this modelbaton has ended
+		return // this agentglide has ended
 	}
 	saveSession(run, t, SessionRef{in.SessionID, in.Transcript})
 	effort := in.Effort.Level + in.Model.Effort

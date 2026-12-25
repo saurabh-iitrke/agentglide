@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// Session is what modelbaton keeps from a tool's own session file: what people
+// Session is what agentglide keeps from a tool's own session file: what people
 // said, what failed and what was planned. The code itself is in the folder.
 type Session struct {
 	Title     string   // the tool's own title for the session

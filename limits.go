@@ -15,9 +15,9 @@ import (
 	"time"
 )
 
-// Limits always come from the tools themselves; modelbaton never estimates
+// Limits always come from the tools themselves; agentglide never estimates
 // them. A running tool reports its own after every reply, through its status
-// line. For the others modelbaton asks with each tool's own usage command,
+// line. For the others agentglide asks with each tool's own usage command,
 // which does not run a model and costs nothing.
 
 func quiet(ctx context.Context, t *Tool, args ...string) *exec.Cmd {

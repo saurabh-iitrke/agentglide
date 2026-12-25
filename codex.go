@@ -10,7 +10,7 @@ import (
 )
 
 // Codex takes a custom status line from an MCP server: it reads a resource once
-// a second and sends its own state along. modelbaton is that server. The model is
+// a second and sends its own state along. agentglide is that server. The model is
 // not shown anything of it.
 
 const codexTool, codexURI = "status", "ui://" + app + "/footer"
@@ -131,7 +131,7 @@ func (c *codexFooter) follow(s codexState, u Usage) {
 }
 
 // codexOwn rebuilds the fields the user has chosen for Codex's own status line.
-// Limits are left out because modelbaton shows them.
+// Limits are left out because agentglide shows them.
 func codexOwn(s codexState) (out []span) {
 	t := s.Thread
 	add := func(style, text string) {

@@ -9,8 +9,8 @@ import (
 	"unicode/utf8"
 )
 
-// vt is a small terminal of modelbaton's own. Every tool draws on one, in view
-// or not. So modelbaton can show a tool again at any time, and put a menu over
+// vt is a small terminal of agentglide's own. Every tool draws on one, in view
+// or not. So agentglide can show a tool again at any time, and put a menu over
 // it without disturbing it.
 type vt struct {
 	cols, rows int

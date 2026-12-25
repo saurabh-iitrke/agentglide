@@ -56,7 +56,7 @@ func (h *Host) returned() *Tool {
 	return nil
 }
 
-// foot is modelbaton's line at the bottom: what is left here, how another tool is
+// foot is agentglide's line at the bottom: what is left here, how another tool is
 // doing, and the key to press.
 func (h *Host) foot() []span {
 	c := h.front
@@ -516,7 +516,7 @@ func (h *Host) resume(p *recent) {
 }
 
 // recent is an earlier session in this folder, in any tool, with or without
-// modelbaton.
+// agentglide.
 type recent struct {
 	tool  *Tool
 	ref   SessionRef

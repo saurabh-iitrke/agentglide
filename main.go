@@ -1,4 +1,4 @@
-// modelbaton runs Claude Code, Codex and Antigravity side by side in one terminal
+// agentglide runs Claude Code, Codex and Antigravity side by side in one terminal
 // tab. They can take over each other's work, check it, or do another task.
 package main
 
@@ -13,17 +13,17 @@ import (
 
 const version = "0.3.0"
 
-const usageText = `modelbaton: Claude Code, Codex and Antigravity in one terminal tab
+const usageText = `agentglide: Claude Code, Codex and Antigravity in one terminal tab
 
-  modelbaton                      go on with your last session in this folder,
+  agentglide                      go on with your last session in this folder,
                                   or start a new one in any tool
-  modelbaton claude|codex|agy     open a tool; options after -- go to it
-  modelbaton from claude [codex]  go on with your last Claude Code session here,
+  agentglide claude|codex|agy     open a tool; options after -- go to it
+  agentglide from claude [codex]  go on with your last Claude Code session here,
                                   in the tool you name or choose
-  modelbaton brief [claude]       print the record of your last session here
-  modelbaton switch               open the menu from inside a tool: type
-                                  !modelbaton switch in Claude Code
-  modelbaton version
+  agentglide brief [claude]       print the record of your last session here
+  agentglide switch               open the menu from inside a tool: type
+                                  !agentglide switch in Claude Code
+  agentglide version
 
 While you work:
 
@@ -34,7 +34,7 @@ While you work:
   m                               in the menu: the model and effort of a tool
   p                               in the menu: read what a tool will get
 
-You can choose another key in the menu under Settings, or with MODELBATON_KEY,
+You can choose another key in the menu under Settings, or with AGENTGLIDE_KEY,
 for example ctrl+g.
 `
 

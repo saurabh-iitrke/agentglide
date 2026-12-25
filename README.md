@@ -1,4 +1,4 @@
-# modelbaton
+# agentglide
 
 Claude Code, Codex and Antigravity in one terminal tab. Use each model for what it
 does best, get a second opinion from another one, and carry on when you hit your
@@ -21,39 +21,39 @@ All of them stay open, and one key moves you between them. You run the real tool
 with your own accounts and settings, in any terminal: Terminal, Ghostty, iTerm2,
 VS Code.
 
-In a relay race, a runner hands over the baton and the next one runs on from that
-spot. Here the baton is your work.
+You glide from one agent to the next, and your work comes along. Before version 0.3
+this was called modelbaton.
 
 ## Install
 
 Try it:
 
-    npx modelbaton
+    npx agentglide
 
 Keep it as a command:
 
-    npm install -g modelbaton
+    npm install -g agentglide
 
 If your shell then says `command not found`, npm's folder is not on your `PATH`.
 Add the `bin` folder inside the one that `npm prefix -g` prints, or stay with
-`npx modelbaton`. npx keeps the version it got first: `npx modelbaton@latest`
+`npx agentglide`. npx keeps the version it got first: `npx agentglide@latest`
 gets the newest one.
 
-With Python: `uv tool install modelbaton` or `pipx install modelbaton`. With
+With Python: `uv tool install agentglide` or `pipx install agentglide`. With
 neither, this puts the program in `~/.local/bin`, here for a Mac with an Apple
 chip (the others are `darwin-amd64`, `linux-arm64` and `linux-amd64`):
 
     mkdir -p ~/.local/bin
-    curl -fsSL https://github.com/saurabh-iitrke/modelbaton/releases/latest/download/modelbaton-darwin-arm64.tar.gz | tar xz -C ~/.local/bin modelbaton
+    curl -fsSL https://github.com/saurabh-iitrke/agentglide/releases/latest/download/agentglide-darwin-arm64.tar.gz | tar xz -C ~/.local/bin agentglide
 
 You also need at least one of the three tools. If you have the ChatGPT app for
 Mac, the `codex` command inside it is used. For a shorter command, add
-`alias mb=modelbaton` to your shell's settings.
+`alias agl=agentglide` to your shell's settings.
 
 ## Use
 
-Type `modelbaton` in your project and choose a tool. It also offers your last
-session in this folder, even if you ran it without modelbaton.
+Type `agentglide` in your project and choose a tool. It also offers your last
+session in this folder, even if you ran it without agentglide.
 
 <img src="docs/start.png" width="640" alt="The start screen: your last session, and each tool with its model and the usage that is left">
 
@@ -76,18 +76,18 @@ On your way back you can bring its answer with you. If a tool in the background 
 done or needs you, the line at the bottom says so.
 
 Another model for a tool that is already open? It opens again with that model, and
-your conversation stays. modelbaton remembers your choice until you change the
+your conversation stays. agentglide remembers your choice until you change the
 model in the tool itself.
 
 | Command | What it does |
 | --- | --- |
-| `modelbaton claude` (or `codex`, `agy`) | open a tool directly; options after `--` go to it |
-| `modelbaton from claude` | go on with your last Claude Code session here in another tool |
-| `modelbaton brief` | print the record of your last session here |
-| `modelbaton switch` | open the menu from inside a tool: `!modelbaton switch` in Claude Code |
+| `agentglide claude` (or `codex`, `agy`) | open a tool directly; options after `--` go to it |
+| `agentglide from claude` | go on with your last Claude Code session here in another tool |
+| `agentglide brief` | print the record of your last session here |
+| `agentglide switch` | open the menu from inside a tool: `!agentglide switch` in Claude Code |
 
 Is `ctrl + space` taken on your computer? Choose another key in the menu under
-Settings, or with `MODELBATON_KEY=ctrl+g`.
+Settings, or with `AGENTGLIDE_KEY=ctrl+g`.
 
 ## What it reads, keeps and sends
 
@@ -96,7 +96,7 @@ Settings, or with `MODELBATON_KEY=ctrl+g`.
 - It asks the tools themselves for your limits and their models. That uses none of
   your limits.
 - When another tool gets your work, a record of it is written to
-  `~/.modelbaton/handoffs`: your requests, what was done, what failed and the state
+  `~/.agentglide/handoffs`: your requests, what was done, what failed and the state
   of git. No model writes it, so it works when nothing is left. The tool gets a
   short message that names this file. After 30 days the file is removed.
 - That tool reads the record, and so the company behind it gets it. Text that looks
@@ -126,7 +126,7 @@ Settings, or with `MODELBATON_KEY=ctrl+g`.
 
 ## The code
 
-- `tools.go`: all that modelbaton knows about each tool. Add a new one here.
+- `tools.go`: all that agentglide knows about each tool. Add a new one here.
 - `transcript.go`, `limits.go`, `models.go`: read a tool's sessions, its limits and
   its models.
 - `host.go`: runs the tools and passes the keys on. `vt.go`: what each tool shows.
@@ -135,7 +135,7 @@ Settings, or with `MODELBATON_KEY=ctrl+g`.
 - `menu.go`, `screens.go`, `settings.go`: the menus. `status.go`, `codex.go`: what the
   tools report. `state.go`: what is kept.
 
-`go build -o bin/modelbaton .` builds it, with Go 1.26. `go test -race .` plays
+`go build -o bin/agentglide .` builds it, with Go 1.26. `go test -race .` plays
 all three tools itself, so it needs no accounts. `release/build.sh` makes
 everything that is published.
 

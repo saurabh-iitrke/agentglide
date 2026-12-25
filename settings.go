@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// settings are the user's choices. All are off, or as modelbaton comes, when they
+// settings are the user's choices. All are off, or as agentglide comes, when they
 // have not chosen.
 type settings struct {
 	Key     string `json:"key,omitempty"`     // the menu key

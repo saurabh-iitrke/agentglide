@@ -33,7 +33,7 @@ type child struct {
 	waiting bool // it has just gone to the main screen, which may be to end there
 	eof     bool
 	ended   bool
-	then    func()     // modelbaton is stopping it: what to do after that
+	then    func()     // agentglide is stopping it: what to do after that
 	signed  func(bool) // after a sign-in; true when the user goes back without one
 
 	job            // what it is working on
@@ -130,7 +130,7 @@ type Host struct {
 	parting   []string // what to print when all is closed
 }
 
-// ask is a question to the terminal that a tool, or modelbaton, waits for.
+// ask is a question to the terminal that a tool, or agentglide, waits for.
 type ask struct {
 	from *child
 	kind string // what the answer looks like
@@ -400,7 +400,7 @@ func (h *Host) output(c *child, b []byte) {
 			}
 		}
 		if h.inView(c) {
-			if t.kind == 'c' { // the terminal keeps modelbaton's line and what it is set to
+			if t.kind == 'c' { // the terminal keeps agentglide's line and what it is set to
 				h.look()
 			} else {
 				h.tty.pass(c.vt, t)
@@ -679,7 +679,7 @@ func (h *Host) input(b []byte) {
 	h.keysTyped(typed)
 }
 
-// outside is whether the mouse is on modelbaton's own line.
+// outside is whether the mouse is on agentglide's own line.
 func (h *Host) outside(t token) bool {
 	p := t.nums()
 	return h.front == nil || len(p) == 3 && p[2] > h.front.vt.rows

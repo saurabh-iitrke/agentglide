@@ -20,7 +20,7 @@ import (
 )
 
 // The test binary plays every part: linked under the name of a tool it acts as
-// that tool, and under modelbaton's name it is modelbaton.
+// that tool, and under agentglide's name it is agentglide.
 func TestMain(m *testing.M) {
 	name := filepath.Base(os.Args[0])
 	if name == app {

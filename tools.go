@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-// Tool is one coding agent. All that modelbaton knows about a tool is listed
+// Tool is one coding agent. All that agentglide knows about a tool is listed
 // here; its session reader is in transcript.go and its limits reader in
 // limits.go.
 type Tool struct {
@@ -49,7 +49,7 @@ const maybeOne = -1
 // setup is what a tool is opened with, besides its session.
 type setup struct {
 	self, run string
-	letters   string // the folder with modelbaton's files for the tools
+	letters   string // the folder with agentglide's files for the tools
 	rules     string // the project's rules, if the tool does not read them by itself
 	note      string // what it should know from the start
 	tell      bool   // after a limit, do not go on by itself
@@ -125,7 +125,7 @@ func encode(v any) string { b, _ := json.Marshal(v); return string(b) }
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
-// callback is a hook or status line entry that runs modelbaton itself.
+// callback is a hook or status line entry that runs agentglide itself.
 func callback(self, verb, tool, run string) object {
 	return object{"type": "command", "command": strings.Join([]string{shellQuote(self), verb, tool, shellQuote(run)}, " ")}
 }

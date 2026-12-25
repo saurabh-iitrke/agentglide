@@ -12,14 +12,14 @@ import (
 )
 
 // app is the command's name. Its folder, its variables and its texts follow it.
-const app = "modelbaton"
+const app = "agentglide"
 
-// setting reads one of modelbaton's own environment variables, such as
-// MODELBATON_KEY.
+// setting reads one of agentglide's own environment variables, such as
+// AGENTGLIDE_KEY.
 func setting(name string) string { return os.Getenv(strings.ToUpper(app) + "_" + name) }
 
 // Styles are SGR codes. All but the tools' own colours come from the terminal's
-// palette, so modelbaton fits light and dark themes.
+// palette, so agentglide fits light and dark themes.
 const (
 	bold   = "1"
 	faint  = "2"

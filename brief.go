@@ -13,8 +13,9 @@ import (
 	"time"
 )
 
-// briefMark started the messages of earlier versions, which had the record in them.
-const briefMark = "[" + app + " handoff]"
+// briefMark started the messages of version 0.2, which was called modelbaton and
+// had the record in them.
+const briefMark = "[modelbaton handoff]"
 
 // leg is one stretch of work in one tool.
 type leg struct {
@@ -60,7 +61,7 @@ func gather(legs []leg, from int) (*Session, string) {
 	return all, strings.Join(names, ", then ")
 }
 
-// unpack leaves modelbaton's own messages out of what the user asked for. If the
+// unpack leaves agentglide's own messages out of what the user asked for. If the
 // record starts with one, from an earlier run, the requests in it are kept.
 func unpack(asked []string, first bool) (out []string) {
 	for i, u := range asked {

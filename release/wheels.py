@@ -12,12 +12,12 @@ systems = {
     "linux-arm64": "manylinux2014_aarch64.manylinux_2_17_aarch64.musllinux_1_1_aarch64",
     "linux-amd64": "manylinux2014_x86_64.manylinux_2_17_x86_64.musllinux_1_1_x86_64",
 }
-home = "https://github.com/saurabh-iitrke/modelbaton"
+home = "https://github.com/saurabh-iitrke/agentglide"
 metadata = f"""Metadata-Version: 2.4
-Name: modelbaton
+Name: agentglide
 Version: {version}
 Summary: Claude Code, Codex and Antigravity in one terminal tab: the right model for each job, a second opinion, and no waiting at a Claude Code usage limit.
-Keywords: claude-code,codex,antigravity,gemini,usage-limit,rate-limit,claude-code-usage-limit,codex-usage-limit,handoff,second-opinion,code-review,model-switcher,coding-agent,ai-agents,cli,terminal
+Keywords: claude-code,codex,antigravity,gemini,usage-limit,rate-limit,claude-code-usage-limit,codex-usage-limit,handoff,second-opinion,code-review,model-switcher,coding-agent,ai-agents,cli,terminal,modelbaton
 License-Expression: MIT
 License-File: LICENSE
 Project-URL: Homepage, {home}
@@ -32,16 +32,16 @@ Description-Content-Type: text/markdown
 {open("dist/README.md", encoding="utf-8").read()}"""
 
 for system, tag in systems.items():
-    info = f"modelbaton-{version}.dist-info"
+    info = f"agentglide-{version}.dist-info"
     tags = "".join(f"Tag: py3-none-{t}\n" for t in tag.split("."))
     files = [
-        (f"modelbaton-{version}.data/scripts/modelbaton", open(f"dist/{system}/modelbaton", "rb").read(), 0o755),
+        (f"agentglide-{version}.data/scripts/agentglide", open(f"dist/{system}/agentglide", "rb").read(), 0o755),
         (f"{info}/METADATA", metadata.encode(), 0o644),
-        (f"{info}/WHEEL", f"Wheel-Version: 1.0\nGenerator: modelbaton\nRoot-Is-Purelib: false\n{tags}".encode(), 0o644),
+        (f"{info}/WHEEL", f"Wheel-Version: 1.0\nGenerator: agentglide\nRoot-Is-Purelib: false\n{tags}".encode(), 0o644),
         (f"{info}/licenses/LICENSE", open("LICENSE", "rb").read(), 0o644),
     ]
     record = ""
-    with zipfile.ZipFile(f"dist/modelbaton-{version}-py3-none-{tag}.whl", "w", zipfile.ZIP_DEFLATED) as wheel:
+    with zipfile.ZipFile(f"dist/agentglide-{version}-py3-none-{tag}.whl", "w", zipfile.ZIP_DEFLATED) as wheel:
         for name, data, mode in files + [(f"{info}/RECORD", None, 0o644)]:
             if data is None:
                 data = (record + f"{name},,\n").encode()

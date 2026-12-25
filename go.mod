@@ -1,4 +1,4 @@
-module github.com/saurabh-iitrke/modelbaton
+module github.com/saurabh-iitrke/agentglide
 
 go 1.26.0
 

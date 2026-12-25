@@ -22,7 +22,7 @@ type job struct {
 
 const aCheck, aTask = "check", "task"
 
-// mail is a message of modelbaton's to a tool. The work itself is in a file, so
+// mail is a message of agentglide's to a tool. The work itself is in a file, so
 // that the message stays short.
 type mail struct {
 	text, file string
@@ -148,7 +148,7 @@ func (h *Host) ready(t *Tool, then func()) {
 	}
 }
 
-// signIn runs the tool's own sign-in command. modelbaton does not look at what is
+// signIn runs the tool's own sign-in command. agentglide does not look at what is
 // typed there.
 func (h *Host) signIn(t *Tool, then func()) {
 	from := h.front
@@ -194,7 +194,7 @@ func (h *Host) away() {
 	}
 }
 
-// wait says what modelbaton is doing, unless that takes only a moment. The card
+// wait says what agentglide is doing, unless that takes only a moment. The card
 // goes when the tool appears.
 func (h *Host) wait(title, doing string) {
 	c := &card{title: title, body: []string{soft(doing + "…")}, wait: true, opened: time.Now()}
@@ -528,7 +528,7 @@ func (h *Host) checkBack() {
 	}
 }
 
-// closed handles a tool that has ended without modelbaton asking for it.
+// closed handles a tool that has ended without agentglide asking for it.
 func (h *Host) closed(c *child, code int, front bool) {
 	if c.login {
 		c.signed(false)
@@ -568,7 +568,7 @@ func (h *Host) closed(c *child, code int, front bool) {
 	}
 }
 
-// lettersIn is the folder with the files that modelbaton writes for the tools
+// lettersIn is the folder with the files that agentglide writes for the tools
 // about the work in cwd. It is outside of the project, and only this user can
 // read it.
 func lettersIn(cwd string) string {
@@ -580,7 +580,7 @@ const letterName = "[^`\\s]*/handoffs/[^/`\\s]*-[0-9a-f]{6}/\\d{4}-\\d{6}-(?:wor
 
 var letterPath = regexp.MustCompile(letterName)
 
-// message is all of a message of modelbaton's, from its first words to its last.
+// message is all of a message of agentglide's, from its first words to its last.
 var message = regexp.MustCompile(`(?s)(?:Carry on from |You are back\. |Check the changes in this folder |` +
 	`(?:Claude Code|Codex|Antigravity) (?:checked the changes|did a task) in this folder).*?` + letterName +
 	`.*?(?:do the next step\.|If all is well, say so\.|fix what is right\.(?: Then go on with your own work\.)?)`)

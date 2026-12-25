@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// Hotkey is a ctrl combination that modelbaton takes before the tool sees it.
+// Hotkey is a ctrl combination that agentglide takes before the tool sees it.
 // Terminals send it in one of three forms: the plain control byte, the kitty
 // protocol (ESC [ code ; mods u) that these tools switch on in Ghostty, kitty,
 // iTerm2 and WezTerm, or xterm's modifyOtherKeys form.
@@ -124,7 +124,7 @@ var (
 	kittyKey = regexp.MustCompile(`^\x1b\[(\d+)(?::\d*)*(?:;(\d*)(?::(\d+))?)?(?:;[\d:]*)?u$`)
 )
 
-// readKeys splits one read from the terminal into the keys modelbaton's menus
+// readKeys splits one read from the terminal into the keys agentglide's menus
 // use. Everything else (mouse, focus, replies to terminal queries) is left out.
 func readKeys(b []byte) (out []rune) {
 	for len(b) > 0 {

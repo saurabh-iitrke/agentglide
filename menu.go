@@ -43,11 +43,11 @@ type card struct {
 	scale         func() (name string, levels []string, at int) // something to set with ← and →
 	side          func(by int)
 
-	wait   bool // it only says what modelbaton is doing
-	own    bool // modelbaton has opened it, not a key
+	wait   bool // it only says what agentglide is doing
+	own    bool // agentglide has opened it, not a key
 	opened time.Time
 	chose  bool      // the user has moved the cursor
-	moved  time.Time // when modelbaton last moved it
+	moved  time.Time // when agentglide last moved it
 }
 
 // remake makes the answers again from what is known now. They keep their places.

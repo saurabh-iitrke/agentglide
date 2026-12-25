@@ -12,7 +12,7 @@ import (
 
 // display is the real terminal. All that the user sees goes through it, so it
 // knows how the terminal stands: the tool in view prints on it directly, and
-// modelbaton puts its line under the tool and its cards over it.
+// agentglide puts its line under the tool and its cards over it.
 type display struct {
 	b          bytes.Buffer // still to be written
 	cols, rows int
@@ -42,7 +42,7 @@ func (d *display) flush() {
 	}
 }
 
-// room is how many lines the tools get. The last one is modelbaton's, except in
+// room is how many lines the tools get. The last one is agentglide's, except in
 // a very small terminal.
 func (d *display) room() int {
 	if d.rows < 10 {
@@ -113,7 +113,7 @@ func (d *display) progressed(p string) {
 	}
 }
 
-// Modes that modelbaton looks after itself: focus is always reported, and the
+// Modes that agentglide looks after itself: focus is always reported, and the
 // others are set again with every picture.
 func ownMode(m int) bool { return m == 6 || m == 25 || m == 1004 || m == 2026 }
 
@@ -213,7 +213,7 @@ func (d *display) clearAway() {
 	d.add(strings.Repeat("\n", min(n, d.rows)))
 }
 
-// under draws modelbaton's line if it has changed, and puts the cursor back to
+// under draws agentglide's line if it has changed, and puts the cursor back to
 // where the tool has it.
 func (d *display) under(v *vt, foot string) {
 	if d.room() < d.rows && foot != d.foot {
@@ -254,7 +254,7 @@ func (d *display) back(v *vt) {
 func (d *display) place(v *vt, y, x int) { d.at(y-pick(v.mode(6), v.top, 0), x) }
 
 // pass hands on one piece of what the tool in view prints. v has drawn it
-// already. Whatever would touch modelbaton's line is put in another way.
+// already. Whatever would touch agentglide's line is put in another way.
 func (d *display) pass(v *vt, t token) {
 	raw := string(t.raw)
 	// In its last line, under a scroll region, a tool cannot go further down. Here
@@ -453,7 +453,7 @@ func (d *display) leave(last *child) {
 	d.flush()
 }
 
-// theme mixes the colours of modelbaton's cards from the terminal's own text and
+// theme mixes the colours of agentglide's cards from the terminal's own text and
 // background, so they fit dark and light ones.
 type theme struct {
 	fg, bg colour // 0 while they are not known

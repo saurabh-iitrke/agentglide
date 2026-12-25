@@ -254,7 +254,7 @@ func TestCodexSession(t *testing.T) {
 }
 
 func TestGoalSurvivesANewRun(t *testing.T) {
-	t.Setenv("MODELBATON_HOME", t.TempDir())
+	t.Setenv("AGENTGLIDE_HOME", t.TempDir())
 	first := Brief(&Session{User: []string{"Build the importer", "Use CSV"}, Assistant: []string{"ok"}}, "Claude Code", "/none", nil, true)
 	for name, opening := range map[string]string{
 		"now":            "Carry on from Claude Code: Build the importer\n\nRead `" + letter("/none", "work", first) + "` first.",
@@ -275,9 +275,9 @@ func TestGoalSurvivesANewRun(t *testing.T) {
 	}
 }
 
-// The user can type something next to a message of modelbaton's and send both.
+// The user can type something next to a message of agentglide's and send both.
 func TestWordsNextToAMessage(t *testing.T) {
-	t.Setenv("MODELBATON_HOME", t.TempDir())
+	t.Setenv("AGENTGLIDE_HOME", t.TempDir())
 	const secret = "ghp_abcdefghijklmnopqrstuvwxyz0123"
 	d := repo(t)
 	base := head(d)
@@ -410,7 +410,7 @@ Current week (Fable): 0% used
 
 // The model in use decides which limits count, and old numbers are not news.
 func TestLimitsOfARunningTool(t *testing.T) {
-	t.Setenv("MODELBATON_HOME", t.TempDir())
+	t.Setenv("AGENTGLIDE_HOME", t.TempDir())
 	run, later := t.TempDir(), time.Now().Unix()+3600
 	shows := func(active string, gemini, other float64) Usage {
 		return Usage{Active: active, Updated: time.Now().Unix(),
@@ -494,7 +494,7 @@ func installed(t *testing.T, names ...string) {
 	}
 	t.Setenv("PATH", bin)
 	t.Setenv("HOME", t.TempDir())
-	t.Setenv("MODELBATON_HOME", t.TempDir())
+	t.Setenv("AGENTGLIDE_HOME", t.TempDir())
 }
 
 // openTool is a host with a tool in front that has drawn nothing yet.
@@ -530,7 +530,7 @@ func TestScreensFit(t *testing.T) {
 		}
 	}
 	h.tty.cols = 100
-	if l := plain(h.foot()); l != "  modelbaton  7% usage left  │  ● Antigravity needs you  │  ctrl + space + space to answer" {
+	if l := plain(h.foot()); l != "  agentglide  7% usage left  │  ● Antigravity needs you  │  ctrl + space + space to answer" {
 		t.Error(l)
 	}
 	writeJSON(offerPath(claude), offer{Own: use{"big", "xhigh"}, Models: []model{
@@ -726,7 +726,7 @@ func TestWhatTheUserTypes(t *testing.T) {
 	for i := 1; i < len(pasteEnd); i++ {
 		h.input([]byte(pasteStart + "one\x1b[20 two" + pasteEnd[:i]))
 		if h.input([]byte(pasteEnd[i:] + "x")); h.pasting {
-			t.Fatalf("cut after %d: modelbaton is waiting for the end of the paste", i)
+			t.Fatalf("cut after %d: agentglide is waiting for the end of the paste", i)
 		}
 		if got := arrives(h); got != pasteStart+"one\x1b[20 two"+pasteEnd+"x" {
 			t.Errorf("cut after %d: %q", i, got)
@@ -761,7 +761,7 @@ func TestWhatTheUserTypes(t *testing.T) {
 	}
 }
 
-// When a limit has ended, the tool goes on, or modelbaton says so.
+// When a limit has ended, the tool goes on, or agentglide says so.
 func TestLimitHasEnded(t *testing.T) {
 	installed(t, "codex")
 	for _, p := range []struct{ tell, draft, goes bool }{{false, false, true}, {true, false, false}, {false, true, false}} {
@@ -851,7 +851,7 @@ func TestWhatAToolReports(t *testing.T) {
 			t.Errorf("after %s its state is %q, want %q", p[0], c.state, p[1])
 		}
 	}
-	// A tool that sets the terminal back does not take modelbaton's line with it.
+	// A tool that sets the terminal back does not take agentglide's line with it.
 	user := newVT(100, 40)
 	see := func() string { user.write(h.tty.b.Bytes(), nil); h.tty.b.Reset(); return user.text(user.on) }
 	c.fresh = false
@@ -938,7 +938,7 @@ func TestVT(t *testing.T) {
 
 func shown(c cell) string { return pick(c.text == "" && c.wide == 1, " ", c.text) }
 
-// Whatever a tool prints, the user sees exactly its screen, and modelbaton's line
+// Whatever a tool prints, the user sees exactly its screen, and agentglide's line
 // stays under it.
 func TestToolsScreenAndTheLineUnderIt(t *testing.T) {
 	const cols, rows = 24, 11
@@ -964,7 +964,7 @@ func TestToolsScreenAndTheLineUnderIt(t *testing.T) {
 				for x, want := range l {
 					got := user.grid[user.on][y][x]
 					if shown(got) != shown(want) || got.pen != want.pen || user.links[got.link] != v.links[want.link] {
-						t.Fatalf("round %d, line %d column %d: the user sees %+v, the tool has %+v, after %q. For the last of it modelbaton printed %q", round, y+1, x+1, got, want, did, wrote)
+						t.Fatalf("round %d, line %d column %d: the user sees %+v, the tool has %+v, after %q. For the last of it agentglide printed %q", round, y+1, x+1, got, want, did, wrote)
 					}
 				}
 			}
@@ -976,7 +976,7 @@ func TestToolsScreenAndTheLineUnderIt(t *testing.T) {
 				t.Fatalf("round %d: the line reads %q, after %q", round, line, did)
 			}
 			if user.x != v.x || user.y != v.y || user.wrap != v.wrap || user.pen != v.pen || user.mode(25) != v.mode(25) || user.flags() != v.flags() || user.otherKeys != v.otherKeys || user.mode(1000) != v.mode(1000) || user.shape != v.shape && v.shape+user.shape != "0" {
-				t.Fatalf("round %d: the cursor is at %d,%d %v, the tool has it at %d,%d %v; %v %v; keys %d %d, after %q. For the last of it modelbaton printed %q", round, user.y, user.x, user.wrap, v.y, v.x, v.wrap, user.pen, v.pen, user.flags(), v.flags(), did, wrote)
+				t.Fatalf("round %d: the cursor is at %d,%d %v, the tool has it at %d,%d %v; %v %v; keys %d %d, after %q. For the last of it agentglide printed %q", round, user.y, user.x, user.wrap, v.y, v.x, v.wrap, user.pen, v.pen, user.flags(), v.flags(), did, wrote)
 			}
 		}
 		d.show(c, foot)

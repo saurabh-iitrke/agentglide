@@ -16,7 +16,7 @@ import (
 	"github.com/creack/pty"
 )
 
-// screen is modelbaton running in a terminal, with fake tools and a home of its
+// screen is agentglide running in a terminal, with fake tools and a home of its
 // own. The tests look at what the user sees there.
 type screen struct {
 	t         *testing.T
@@ -39,13 +39,13 @@ func place(t *testing.T) *screen {
 			t.Fatal(err)
 		}
 	}
-	write(t, s.home+"/.modelbaton/settings.json", `{"greeted":true}`)
+	write(t, s.home+"/.agentglide/settings.json", `{"greeted":true}`)
 	return s
 }
 
 func (s *screen) env() []string {
 	return append(os.Environ(), "PATH="+s.home+"/bin:"+os.Getenv("PATH"), "HOME="+s.home, "TERM=xterm-256color", "COLORTERM=truecolor",
-		"MODELBATON_HOME=", "MODELBATON_RUN=", "MODELBATON_KEY=", "CLAUDE_CONFIG_DIR=", "CODEX_HOME="+s.home+"/codex-home", "NO_COLOR=", "TZ=UTC",
+		"AGENTGLIDE_HOME=", "AGENTGLIDE_RUN=", "AGENTGLIDE_KEY=", "CLAUDE_CONFIG_DIR=", "CODEX_HOME="+s.home+"/codex-home", "NO_COLOR=", "TZ=UTC",
 		"GORACE=atexit_sleep_ms=0") // or every process takes a second to end
 }
 
@@ -65,7 +65,7 @@ func (s *screen) start(env []string, args ...string) *screen {
 		s.t.Fatal(err)
 	}
 	s.cmd, s.pty, s.vt = c, f, newVT(testCols, testRows)
-	s.vt.write([]byte("$ ls\r\nREADME\r\n$ modelbaton\r\n"), nil) // the shell before it
+	s.vt.write([]byte("$ ls\r\nREADME\r\n$ agentglide\r\n"), nil) // the shell before it
 	s.vt.hide()                                                   // keeps what goes up out of view
 	go func() {
 		defer close(s.done)
@@ -160,7 +160,7 @@ var chosen = regexp.MustCompile(`▌(?: [●◷])?\s+(.+?)(?:  |│)`)
 func (s *screen) pick(label string) {
 	s.t.Helper()
 	s.see(label)
-	time.Sleep(450 * time.Millisecond) // modelbaton may just have moved the cursor
+	time.Sleep(450 * time.Millisecond) // agentglide may just have moved the cursor
 	at := func(text string) string {
 		if m := chosen.FindStringSubmatch(text); m != nil {
 			return m[1]
@@ -204,7 +204,7 @@ func (s *screen) call(tool string, n int) string {
 	}
 }
 
-// letter is the file that the last message of modelbaton's in a text names.
+// letter is the file that the last message of agentglide's in a text names.
 func (s *screen) letter(text string) string {
 	s.t.Helper()
 	all := letterPath.FindAllString(text, -1)
@@ -232,7 +232,7 @@ func (s *screen) exit(code int) {
 	if got := s.cmd.ProcessState.ExitCode(); got != code {
 		s.t.Errorf("exit code %d, want %d", got, code)
 	}
-	if left, _ := filepath.Glob(s.home + "/.modelbaton/runs/*"); len(left) != 0 {
+	if left, _ := filepath.Glob(s.home + "/.agentglide/runs/*"); len(left) != 0 {
 		s.t.Errorf("run folder left behind: %v", left)
 	}
 	s.mu.Lock()
@@ -272,7 +272,7 @@ func TestLimitThenBack(t *testing.T) {
 	s.see("Claude Code has reached its limit", "It is back at", "Nothing is lost.", "100% left", "Wait for Claude Code", "goes on by itself")
 	time.Sleep(settled)
 	s.pick("Continue in Antigravity")
-	s.see("agy did: the rest of the work", "modelbaton  100% usage left")
+	s.see("agy did: the rest of the work", "agentglide  100% usage left")
 	s.hasnt("LOADING", "takes over")
 	first := s.call("agy", 0)
 	has(t, first, "--no-server", "--prompt-interactive", "Carry on from Claude Code: build the importer")
@@ -303,7 +303,7 @@ func TestLimitThenBack(t *testing.T) {
 	s.send("quit\r")
 	s.exit(7)
 	// Antigravity's conversation stays there, as when it runs alone.
-	has(t, s.text(), "agy READY\n", "agy did: make extra.txt\nagy ENDED BY SIGNAL\nclaude ENDED BY YOU\nTo carry on later, in any of your tools: modelbaton")
+	has(t, s.text(), "agy READY\n", "agy did: make extra.txt\nagy ENDED BY SIGNAL\nclaude ENDED BY YOU\nTo carry on later, in any of your tools: agentglide")
 }
 
 // The tool's limits are being read when it refuses to go on. That answer is from
@@ -535,7 +535,7 @@ func TestTextThatIsNotSent(t *testing.T) {
 	has(t, s.letter(s.call("agy", 0)), "Original request\nmake a.txt", "- also translate the footer")
 }
 
-// A tool that is busy does not read what is typed. modelbaton goes on, and closes.
+// A tool that is busy does not read what is typed. agentglide goes on, and closes.
 func TestToolThatDoesNotRead(t *testing.T) {
 	t.Parallel()
 	s := place(t).start(nil, "claude")
@@ -676,7 +676,7 @@ func TestStart(t *testing.T) {
 	s.see("ctrl + ]")
 	s.pick("When a limit ends")
 	s.see("tell me")
-	has(t, read(t, s.home+"/.modelbaton/settings.json"), `"key":"ctrl + ]"`, `"tell":true`)
+	has(t, read(t, s.home+"/.agentglide/settings.json"), `"key":"ctrl + ]"`, `"tell":true`)
 	s.send("\x1d") // the new key goes back, and closes
 	s.see("Choose a tool", "ctrl + ] menu")
 	s.send("\x1d")
@@ -686,13 +686,13 @@ func TestStart(t *testing.T) {
 func TestWelcome(t *testing.T) {
 	t.Parallel()
 	s := place(t)
-	os.Remove(s.home + "/.modelbaton/settings.json")
+	os.Remove(s.home + "/.agentglide/settings.json")
 	s.start(nil, "claude")
 	s.see("Welcome. All your coding tools in one tab.", "ctrl + space + space", "jumps to your other tool", "Try it now: hold ctrl and press space.")
 	s.send("\x07") // ctrl + g instead
 	s.see("It works.", "ctrl + g + g")
 	s.see("claude READY", "ctrl + g menu")
-	has(t, read(t, s.home+"/.modelbaton/settings.json"), `"key":"ctrl + g"`, `"greeted":true`)
+	has(t, read(t, s.home+"/.agentglide/settings.json"), `"key":"ctrl + g"`, `"greeted":true`)
 	s.send(menuKey) // not the key any more
 	s.send("hello\r")
 	s.see("claude did: ")
@@ -725,7 +725,7 @@ func TestStayAndTypeOn(t *testing.T) {
 	if exists(s.home + "/agy.args") {
 		t.Error("another tool was opened")
 	}
-	has(t, s.all(), "$ ls\nREADME\n$ modelbaton\n", "claude ENDED BY YOU")
+	has(t, s.all(), "$ ls\nREADME\n$ agentglide\n", "claude ENDED BY YOU")
 }
 
 // Antigravity prints its conversation on the main screen, and the terminal keeps
@@ -774,8 +774,8 @@ func TestToolOnTheMainScreen(t *testing.T) {
 	s.exit(7)
 	// All of it is there once, in order, under what the shell had printed.
 	text := s.all()
-	at := max(strings.Index(text, "$ modelbaton\n"), 0)
-	has(t, text, "$ ls\nREADME\n$ modelbaton\n")
+	at := max(strings.Index(text, "$ agentglide\n"), 0)
+	has(t, text, "$ ls\nREADME\n$ agentglide\n")
 	for i := 1; i <= n; i++ {
 		if j := strings.Index(text[at:], line(i)); j < 0 || strings.Count(text, line(i)) != 1 {
 			t.Fatalf("line %d is there %d times:\n%s", i, strings.Count(text, line(i)), text)
@@ -864,8 +864,8 @@ func TestModels(t *testing.T) {
 	again := s.call("claude", 1)
 	has(t, again, "--model\nsmall", "--resume\nclaude-")
 	lacks(t, again, "--effort") // this one has none
-	has(t, read(t, s.home+"/.modelbaton/settings.json"), `"claude":{"model":"small","own":{"model":"big","effort":"high"}}`)
-	lacks(t, read(t, s.home+"/.modelbaton/settings.json"), `"codex"`)
+	has(t, read(t, s.home+"/.agentglide/settings.json"), `"claude":{"model":"small","own":{"model":"big","effort":"high"}}`)
+	lacks(t, read(t, s.home+"/.agentglide/settings.json"), `"codex"`)
 	s.send("hello\r")
 	s.see("claude did: hello")
 	has(t, s.session(claude), "make cart.py")
@@ -900,12 +900,12 @@ func TestLimitOfOneModel(t *testing.T) {
 
 func TestSwitchCommandOtherKeyAndSignal(t *testing.T) {
 	t.Parallel()
-	s := place(t).start([]string{"MODELBATON_KEY=ctrl-g"}, "agy", "--", "--resume", "mine")
+	s := place(t).start([]string{"AGENTGLIDE_KEY=ctrl-g"}, "agy", "--", "--resume", "mine")
 	s.see("ctrl + g menu")
 	has(t, s.call("agy", 0), "--resume\nmine")
-	runs, _ := filepath.Glob(s.home + "/.modelbaton/runs/*")
+	runs, _ := filepath.Glob(s.home + "/.agentglide/runs/*")
 	c := exec.Command(s.home+"/bin/"+app, "switch")
-	c.Env = append(s.env(), "MODELBATON_RUN="+runs[0])
+	c.Env = append(s.env(), "AGENTGLIDE_RUN="+runs[0])
 	if out, err := c.CombinedOutput(); err != nil {
 		t.Fatalf("%v %s", err, out)
 	}
@@ -1011,7 +1011,7 @@ func TestOlderToolsThatDoNotReport(t *testing.T) {
 	s.see("codex did: the check, two mistakes")
 	s.menu("Claude Code")
 	s.pick("Bring Codex's answer")
-	s.see("press enter to send the message") // it can be asking something, so modelbaton does not
+	s.see("press enter to send the message") // it can be asking something, so agentglide does not
 	s.send("\r")
 	s.see("claude did: read the answer")
 	s.gone("press enter")
@@ -1046,8 +1046,8 @@ func TestCommandsWithoutATerminal(t *testing.T) {
 	has(t, call("brief"), "Next: wire argon2", "from the session in Claude Code")
 	has(t, call("brief", "claude"), "Next: wire argon2")
 	has(t, call("brief", "codex"), "there is no earlier session for")
-	has(t, call("gemini"), `there is no tool or command called "gemini"`, "modelbaton from claude")
-	has(t, call("switch"), "only inside a tool that modelbaton has opened")
+	has(t, call("gemini"), `there is no tool or command called "gemini"`, "agentglide from claude")
+	has(t, call("switch"), "only inside a tool that agentglide has opened")
 	has(t, call("claude"), "this needs a terminal")
 	has(t, call("help"), "ctrl + space + space")
 }
