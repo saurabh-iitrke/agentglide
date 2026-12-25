@@ -225,7 +225,7 @@ func taskNote(legs []leg, next, about, cwd string) string {
 		note += fmt.Sprintf("There the user works on “%s”. What they asked for and what is done is in %s: read that file when your task needs it, "+
 			"and before you change a file that it names. ", about, letter(cwd, "work", Brief(s, from, cwd, nil, false)))
 	}
-	return note + fmt.Sprintf("Do what the user asks you here and leave the other work to %s. Files can change while you work, because %s works on them too.", next, next)
+	return note + fmt.Sprintf("Do what the user asks you here and leave the other work to %s. Files can change while you work, because they are worked on there too.", next)
 }
 
 // answerLetter carries what one tool has found or done to another.

@@ -43,8 +43,9 @@ type card struct {
 	scale         func() (name string, levels []string, at int) // something to set with ← and →
 	side          func(by int)
 
-	wait   bool // it only says what agentglide is doing
-	own    bool // agentglide has opened it, not a key
+	over   func() bool // what it is about has ended, and it closes by itself
+	wait   bool        // it only says what agentglide is doing
+	own    bool        // agentglide has opened it, not a key
 	opened time.Time
 	chose  bool      // the user has moved the cursor
 	moved  time.Time // when agentglide last moved it

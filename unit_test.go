@@ -817,15 +817,28 @@ func TestLimitHasEnded(t *testing.T) {
 		c := h.front
 		h.set.Tell, c.draft, c.state, c.steady = p.tell, p.draft, "error", "error"
 		c.refused = &Limit{At: time.Now().Add(-10 * time.Second).UnixMilli()}
+		h.limit(c) // and nobody is there to choose
 		h.watch(c)
-		if got := arrives(h); got != "" || c.how() != atLimit {
-			t.Errorf("%+v: too early: %q, it %s", p, got, c.how())
+		if got := arrives(h); got != "" || c.how() != atLimit || h.card == nil {
+			t.Errorf("%+v: too early: %q, it %s, a card: %v", p, got, c.how(), h.card != nil)
 		}
 		c.refused.At -= 10000
-		h.watch(c)
+		if h.watch(c); h.card != nil {
+			t.Errorf("%+v: the card still says %q", p, h.card.title)
+		}
 		if p.goes {
-			(<-h.later)()
-			if got := arrives(h); got != pasteStart+"go on"+pasteEnd+"\r" || c.how() != isOpen {
+			got := arrives(h)
+			for range 200 { // Enter comes a moment later
+				select {
+				case f := <-h.later:
+					f()
+				case <-time.After(10 * time.Millisecond):
+				}
+				if got += arrives(h); strings.HasSuffix(got, "\r") {
+					break
+				}
+			}
+			if got != pasteStart+"go on"+pasteEnd+"\r" || c.how() != isOpen {
 				t.Errorf("%+v: it got %q and %s", p, got, c.how())
 			}
 			continue
@@ -836,6 +849,34 @@ func TestLimitHasEnded(t *testing.T) {
 		h.input([]byte("go on\r"))
 		if strings.Contains(h.line(), "is back") {
 			t.Errorf("%+v: the line is still %q", p, h.line())
+		}
+	}
+}
+
+// On a busy computer a refusal can be known before the tool has said that it
+// works. The card stays until the tool works again.
+func TestFastRefusal(t *testing.T) {
+	installed(t, "codex")
+	for first, late := range map[string]time.Duration{"": 200 * time.Millisecond, "working": 2 * time.Second} {
+		h := openTool(t, codex, 100, 40)
+		c := h.front
+		c.fresh, c.started = false, time.Now().Add(-time.Minute)
+		c.state, c.changed = first, time.Now()
+		writeJSON(limitPath(h.run, codex), Limit{At: time.Now().Add(-late).UnixMilli()})
+		h.watch(c)
+		for _, state := range []string{"working", "error"} {
+			if state != c.state {
+				c.state, c.changed = state, time.Now()
+			}
+			time.Sleep(260 * time.Millisecond)
+			if h.watch(c); h.card == nil || c.refused == nil {
+				t.Fatalf("known when it says %q: after %q there is a card: %v, and it %s", first, state, h.card != nil, c.how())
+			}
+		}
+		c.refused.At -= 5000
+		c.state, c.changed = "working", time.Now().Add(-time.Second)
+		if h.watch(c); h.card != nil || c.refused != nil {
+			t.Errorf("known when it says %q: it works again, and there is a card: %v", first, h.card != nil)
 		}
 	}
 }

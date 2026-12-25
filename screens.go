@@ -29,15 +29,23 @@ func (c *child) how() string {
 }
 
 // other is the open tool that the menu key jumps to: one that needs the user, or
-// is done, before the one they come from.
+// is done, before the one they come from. Of two that are done it is the last.
 func (h *Host) other() (best *child) {
 	urgent := []string{needsYou, atLimit, isDone, isBack, isWorking, isOpen}
-	rank := func(c *child) int { return slices.Index(urgent, c.how()) }
 	for _, c := range h.kids {
 		if c == h.front || c.login || c.then != nil {
 			continue
 		}
-		if best == nil || rank(c) < rank(best) || rank(c) == rank(best) && c.visited > best.visited {
+		if best == nil {
+			best = c
+			continue
+		}
+		how, was := c.how(), best.how()
+		later := c.visited > best.visited
+		if how == needsYou || how == isDone {
+			later = c.changed.After(best.changed)
+		}
+		if a, b := slices.Index(urgent, how), slices.Index(urgent, was); a < b || a == b && later {
 			best = c
 		}
 	}
@@ -219,7 +227,7 @@ func (h *Host) choose(t *Tool) {
 		h.visit(k)
 	case t.path() == "":
 		h.ready(t, nil)
-	case len(h.record(f)) == 0 && k == nil:
+	case k == nil && len(h.record(f)) == 0 && len(h.besides(t)) == 0:
 		h.begins(t)
 	default:
 		h.what(t)
@@ -257,7 +265,8 @@ func (h *Host) what(t *Tool) {
 			return pick(why != "", why, m.whole())
 		}
 	}}
-	if f.draft {
+	some := len(h.record(f)) > 0 // or there is nothing to go on with
+	if f.draft && some {
 		c.sub = []string{"Text that you have not sent in " + me + " is lost if " + t.Name + " continues."}
 	}
 	c.rows = func() []row {
@@ -266,6 +275,9 @@ func (h *Host) what(t *Tool) {
 		if k := h.kid(t); k != nil {
 			c.title = t.Name + " is open"
 			list = []row{{label: "Go there", note: "you tell it what to do", pick: func() { h.visit(k) }}, check, carryOn}
+		}
+		if !some {
+			list = []row{pick(h.kid(t) == nil, list[2], list[0]), check}
 		}
 		if len(loadOffer(t).Models) > 0 {
 			with := h.with(t)
@@ -343,7 +355,7 @@ func firstUsable(list []row) int {
 func (h *Host) limit(k *child) {
 	t := k.tool
 	h.refresh(0) // it may be the limit of a single model, which only this tells
-	c := &card{esc: "close", close: h.shut, own: true, first: firstUsable}
+	c := &card{esc: "close", close: h.shut, own: true, first: firstUsable, over: func() bool { return k.refused == nil }}
 	c.rows = func() []row {
 		// The numbers can arrive a moment after the refusal.
 		now, u := time.Now().Unix(), h.usage(t)

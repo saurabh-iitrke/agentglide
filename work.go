@@ -272,26 +272,33 @@ func (h *Host) takeOver(t *Tool, legs []leg) {
 	})
 }
 
-// others says what the other open tools are doing, so that nobody does the same.
-func (h *Host) others(not *Tool) (out []string) {
+// besides lists the tools other than t in which something was done for the user. A
+// check is not that.
+func (h *Host) besides(t *Tool) (out []*child) {
 	for _, c := range h.kids {
-		if c.tool != not && c != h.front && c.kind != aCheck && !c.login && c.then == nil {
-			if what := h.about(c); what != "" {
-				out = append(out, fmt.Sprintf("%s is open in this folder as well, on “%s”. Leave that to it.", c.tool.Name, what))
-			}
+		if c.tool != t && c.kind != aCheck && !c.login && c.then == nil && len(h.record(c)) > 0 {
+			out = append(out, c)
 		}
 	}
 	return out
 }
 
-// changes is what t is to look through when the user asks for it in f: the work of
-// the other open tools, and where each of them began.
+// others says what the other open tools are doing, so that nobody does the same.
+func (h *Host) others(t *Tool) (out []string) {
+	for _, c := range h.besides(t) {
+		if what := h.about(c); c != h.front && what != "" {
+			out = append(out, fmt.Sprintf("%s is open in this folder as well, on “%s”. Leave that to it.", c.tool.Name, what))
+		}
+	}
+	return out
+}
+
+// changes is what t is to look through when the user asks for it in f: the work in
+// the other tools, and the commits that it began at.
 func (h *Host) changes(f *child, t *Tool) (legs []leg, bases []string) {
 	bases = []string{f.base}
-	for _, c := range h.kids {
-		if c.tool != t && c.kind != aCheck && !c.login && c.then == nil {
-			legs, bases = append(legs, h.record(c)...), append(bases, c.base)
-		}
+	for _, c := range h.besides(t) {
+		legs, bases = append(legs, h.record(c)...), append(bases, c.base)
 	}
 	return legs, bases
 }
@@ -326,14 +333,23 @@ func (h *Host) check(t *Tool) {
 	})
 }
 
-// task opens t for something else. It knows about the work in front from the
-// start, but does nothing until the user says what.
+// task opens t for something else. It knows about the work in the other tools from
+// the start, but does nothing until the user says what.
 func (h *Host) task(t *Tool) {
 	f := h.front
 	h.ready(t, func() {
-		h.wait("Opening "+t.Name, "Telling it about your work in "+f.tool.Name)
-		legs, about := h.record(f), h.about(f)
-		h.work(func() string { return taskNote(legs, f.tool.Name, about, h.cwd) }, func(note string) {
+		in := h.besides(t)
+		if len(in) == 0 {
+			in = []*child{f}
+		}
+		var legs []leg
+		var names []string
+		for _, c := range in {
+			legs, names = append(legs, h.record(c)...), append(names, c.tool.Name)
+		}
+		next, about := strings.Join(names, " and "), h.about(in[0])
+		h.wait("Opening "+t.Name, "Telling it about your work in "+next)
+		h.work(func() string { return taskNote(legs, next, about, h.cwd) }, func(note string) {
 			c, err := h.start(t, launch{note: note, job: job{kind: aTask}})
 			if err != nil {
 				h.failed(t, err.Error())
@@ -463,7 +479,10 @@ func (h *Host) watch(c *child) {
 		was := pick(c.worked, "working", c.steady)
 		c.steady, c.worked = c.state, false
 		if c.steady == "working" {
-			if c.refused, c.back = nil, false; !c.mail.due && c.changed.After(c.mail.sent) {
+			if c.refused != nil && c.changed.UnixMilli() > c.refused.At+1000 {
+				c.refused = nil // it goes on; right after a refusal this is only late news
+			}
+			if c.back = false; !c.mail.due && c.changed.After(c.mail.sent) {
 				c.mail = mail{} // it has got its message
 			}
 		}
@@ -476,11 +495,12 @@ func (h *Host) watch(c *child) {
 		c.mail = mail{}
 	}
 	t := c.tool
-	if l, ok := refusal(h.run, t, h.usage(t)); ok && l.At != h.told[t] && l.At >= c.started.UnixMilli() {
-		if c != h.front {
-			h.told[t], c.refused = l.At, &l
-		} else if h.card == nil && !c.fresh {
-			h.told[t], c.refused = l.At, &l
+	if l, ok := refusal(h.run, t, h.usage(t)); ok && l.At != h.told[t] && l.At >= c.started.UnixMilli() && (c != h.front || h.card == nil && !c.fresh) {
+		h.told[t], c.refused = l.At, &l
+		if c.state == "working" {
+			c.steady = c.state // until now; if it does so again, it goes on
+		}
+		if c == h.front {
 			h.limit(c)
 		}
 	}
@@ -505,6 +525,9 @@ func (h *Host) watch(c *child) {
 				h.tty.add("\x1b]9;" + t.Name + " is back\x07")
 			}
 		}
+	}
+	if h.card != nil && h.card.over != nil && h.card.over() {
+		h.shut()
 	}
 }
 

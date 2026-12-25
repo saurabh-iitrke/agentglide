@@ -267,7 +267,7 @@ func TestLimitThenBack(t *testing.T) {
 	s.send("build the importer\r")
 	s.see("claude did: build the importer")
 	s.set("claude", "used", "100")
-	s.set("claude", "reset", strconv.FormatInt(time.Now().Add(9*time.Second).Unix(), 10))
+	s.set("claude", "reset", strconv.FormatInt(time.Now().Add(15*time.Second).Unix(), 10)) // a busy computer needs most of that
 	s.send("now add tests\r")
 	s.see("Claude Code has reached its limit", "It is back at", "Nothing is lost.", "100% left", "Wait for Claude Code", "goes on by itself")
 	time.Sleep(settled)
@@ -434,6 +434,60 @@ func TestCheckWithoutGit(t *testing.T) {
 	asked := s.call("codex", 0)
 	has(t, asked, "These files have changed: shop.py.")
 	has(t, s.letter(asked), "from the session in Claude Code, then Antigravity", "Original request\nmake shop.py", "name the colours")
+}
+
+// The one that was done last is named, and then the other one.
+func TestTwoToolsThatAreDone(t *testing.T) {
+	t.Parallel()
+	s := place(t).start(nil, "claude")
+	s.see("claude READY")
+	s.send("make shop.py\r")
+	s.see("claude did: make shop.py")
+	s.set("claude", "slow", "1")
+	s.send("add a cart\r")
+	s.menu("Antigravity")
+	s.pick("Do another task")
+	s.see("agy READY", "Claude Code is working")
+	s.set("codex", "slow", "1")
+	s.menu("Codex")
+	s.pick("Check my changes")
+	s.call("codex", 0)
+	s.unset("claude", "slow")
+	s.see("Claude Code is done")
+	s.unset("codex", "slow")
+	s.see("Codex is done", "agy READY")
+	s.jump()
+	s.see("codex did: the check", "Claude Code is done")
+	s.jump()
+	s.see("claude did: add a cart", "ctrl + space + space to go back")
+}
+
+// A third tool knows the work in both of the others, whichever is in front.
+func TestThirdToolForATask(t *testing.T) {
+	t.Parallel()
+	for _, said := range []string{"", "draw the shoes"} {
+		s := place(t).start(nil, "claude")
+		s.see("claude READY")
+		s.send("make shop.py\r")
+		s.see("claude did: make shop.py")
+		s.menu("Antigravity")
+		s.pick("Do another task")
+		s.see("agy READY")
+		if said != "" {
+			s.send(said + "\r")
+			s.see("agy did: " + said)
+		}
+		s.menu("Codex")
+		s.see("What should Codex do?")
+		if said == "" {
+			s.hasnt("Continue my work")
+		}
+		s.pick("Do another task")
+		s.see("codex READY")
+		note := s.call("codex", 0)
+		has(t, note, "next to Claude Code"+pick(said == "", ", in", " and Antigravity, in"), "on “make shop.py”")
+		has(t, s.letter(note), "Original request\nmake shop.py", said)
+	}
 }
 
 func TestTaskThatNeedsTheUser(t *testing.T) {
