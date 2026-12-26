@@ -221,6 +221,7 @@ figcaption { margin-top: 12px; color: var(--quiet); font-size: 1rem; line-height
 .end { margin-top: 120px; padding: 34px 0 44px; border-top: 16px solid; border-image: linear-gradient(90deg, var(--claude) 0 33.3%, var(--codex) 0 66.7%, var(--agy) 0) 16; }
 .end a { display: inline-block; margin-right: 24px; }
 .end .small { margin-top: 12px; color: var(--quiet); }
+.end .small a { display: inline; margin-right: 0; }
 
 /* ---- narrow terminals say less, as the real one does ---- */
 @container (max-width: 500px) {

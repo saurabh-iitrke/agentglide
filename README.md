@@ -162,5 +162,7 @@ left of each.
 all three tools itself, so it needs no accounts. `release/build.sh` makes
 everything that is published.
 
+A personal project by Saurabh Kumar, part of [Komic Labs](https://komiclabs.dev).
+
 MIT license. An independent project, not made or endorsed by Anthropic, Google or
 OpenAI.
