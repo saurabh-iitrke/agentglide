@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"os"
 	"os/exec"
@@ -666,6 +667,72 @@ func TestScreensFit(t *testing.T) {
 	lines, _ = cards[0].draw(h.tty.theme, 100, 40)
 	text := sgr.ReplaceAllString(strings.Join(lines, "\n"), "")
 	has(t, text, "Choose a tool", "usage left  │", "●  Claude Code   you are here", "7%  │", "▌ ●  Antigravity   needs you", "50%  │", "●  Codex", "back on ", "Settings", "↑ ↓ move   enter choose   m model   esc close")
+}
+
+// agentglide's name is written in colours that can be read on any ground.
+func TestNameInColour(t *testing.T) {
+	light := func(c colour) float64 {
+		sum := .05
+		for i, x := range rgb(full(c)) {
+			x /= 255
+			sum += [3]float64{.2126, .7152, .0722}[i] * pick(x <= .04045, x/12.92, math.Pow((x+.055)/1.055, 2.4))
+		}
+		return sum
+	}
+	letters := func(line string) []cell {
+		v := newVT(40, 1)
+		v.write([]byte(line), nil)
+		if got := strings.TrimSpace(v.text(mainScreen)); got != app {
+			t.Fatalf("it says %q", got)
+		}
+		return v.grid[mainScreen][0][:len(app)]
+	}
+	for _, ground := range []struct {
+		is colour
+		on []colour // when it is not known: the grounds that its colours have to fit
+	}{{0, []colour{0x1e1e1e, 0xffffff}}, {0x000000, nil}, {0x1e1e1e, nil}, {0x282c34, nil}, {0x3b4252, nil}, {0xfdf6e3, nil}, {0xffffff, nil}} {
+		for _, deep := range []bool{true, false} {
+			look, on := theme{deep: deep}, ground.on
+			if on == nil {
+				look.bg, on = direct|ground.is, []colour{ground.is}
+			}
+			seen := map[colour]bool{}
+			for _, c := range letters(paintAll(look.glide(app))) {
+				seen[c.pen.fg] = true
+				for _, bg := range on {
+					a, b := light(c.pen.fg), light(direct|bg)
+					if by := max(a, b) / min(a, b); by < pick(deep && len(on) == 1, 4., 3.) {
+						t.Errorf("on #%06x (any colour: %v) the letter %s stands out only %.1f to 1", bg, deep, c.text, by)
+					}
+				}
+				if c.pen.bits&thick == 0 {
+					t.Errorf("the letter %s is not bold", c.text)
+				}
+			}
+			if len(seen) < 7 {
+				t.Errorf("on #%06x (any colour: %v) it has only %d colours", ground.is, deep, len(seen))
+			}
+		}
+	}
+	// Behind a card it is grey like the rest of the line, and as bold as before.
+	installed(t, "claude")
+	h := openTool(t, claude, 100, 40)
+	h.tty.fg, h.tty.bg = direct|0xd5d9e0, direct|0x16181d
+	h.menu()
+	h.draw()
+	behind := newVT(100, 1)
+	behind.write([]byte(h.tty.over[39]), nil)
+	grey := behind.grid[mainScreen][0][2 : 2+len(app)]
+	for _, c := range grey {
+		if c.pen != grey[0].pen || c.pen.bits&thick == 0 {
+			t.Errorf("behind a card the letter %s is %+v", c.text, c.pen)
+		}
+	}
+	noColor = true
+	defer func() { noColor = false }()
+	if s := (theme{bg: direct | 0x16181d}).glide(app); len(s) != 1 || s[0] != (span{bold, app}) {
+		t.Errorf("without colours it is %q", s)
+	}
 }
 
 func TestChoosingAModel(t *testing.T) {

@@ -12,7 +12,7 @@ systems = {
     "linux-arm64": "manylinux2014_aarch64.manylinux_2_17_aarch64.musllinux_1_1_aarch64",
     "linux-amd64": "manylinux2014_x86_64.manylinux_2_17_x86_64.musllinux_1_1_x86_64",
 }
-home = "https://github.com/saurabh-iitrke/agentglide"
+source = "https://github.com/saurabh-iitrke/agentglide"
 metadata = f"""Metadata-Version: 2.4
 Name: agentglide
 Version: {version}
@@ -20,8 +20,9 @@ Summary: Claude Code, Codex and Antigravity in one terminal tab: the right model
 Keywords: claude-code,codex,antigravity,gemini,usage-limit,rate-limit,claude-code-usage-limit,codex-usage-limit,handoff,second-opinion,code-review,model-switcher,coding-agent,ai-agents,cli,terminal,modelbaton
 License-Expression: MIT
 License-File: LICENSE
-Project-URL: Homepage, {home}
-Project-URL: Issues, {home}/issues
+Project-URL: Homepage, https://agentglide.komiclabs.dev
+Project-URL: Source, {source}
+Project-URL: Issues, {source}/issues
 Classifier: Environment :: Console
 Classifier: Intended Audience :: Developers
 Classifier: Operating System :: MacOS

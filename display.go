@@ -398,7 +398,7 @@ func (d *display) lay(v *vt, card []string, w int, foot []span) {
 			}
 		case y == d.rows-1 && d.room() < d.rows:
 			for _, s := range foot {
-				b.WriteString("\x1b[0" + pick(s.style == bold, ";1", "") + d.shade(.3) + "m" + s.text)
+				b.WriteString("\x1b[0" + pick(strings.HasPrefix(s.style, bold), ";1", "") + d.shade(.3) + "m" + s.text)
 			}
 			b.WriteString("\x1b[0m\x1b[K")
 		default:
@@ -486,13 +486,18 @@ func (t theme) blend(a, b colour, part float64) colour {
 	return c
 }
 
+// after is the SGR code of a pen without its start, to follow other codes.
+func after(p pen) string {
+	return strings.TrimSuffix(strings.TrimPrefix(p.code(), "\x1b[0"), "m")
+}
+
 // shade is the SGR code for text between the background and full strength, after
 // other codes.
 func (t theme) shade(part float64) string {
 	if !t.known() {
 		return pick(part < 1, ";2", "")
 	}
-	return strings.TrimSuffix(strings.TrimPrefix(pen{fg: t.blend(t.fg, t.bg, part)}.code(), "\x1b[0"), "m")
+	return after(pen{fg: t.blend(t.fg, t.bg, part)})
 }
 
 // ground is the same for a background. It is empty when the colours are not known.
@@ -500,7 +505,33 @@ func (t theme) ground(part float64) string {
 	if !t.known() {
 		return ""
 	}
-	return strings.TrimSuffix(strings.TrimPrefix(pen{bg: t.blend(t.fg, t.bg, part)}.code(), "\x1b[0"), "m")
+	return after(pen{bg: t.blend(t.fg, t.bg, part)})
+}
+
+// The colours of agentglide's name run from Antigravity's blue to Claude Code's
+// orange. The deeper ones can be read on any ground, the brighter ones on a dark one.
+var (
+	bright = [...]colour{0x6aaeff, 0x86a6ff, 0x9d9dff, 0xb394fa, 0xce8de9, 0xe387d1, 0xf285b5, 0xf98699, 0xfb8a7c, 0xf69262}
+	deeper = [...]colour{0x2b76df, 0x495ddb, 0x6554db, 0x7c4ad6, 0x9a41c0, 0xb13ca4, 0xc23a82, 0xc73a62, 0xc73e40, 0xc2410c}
+)
+
+// glide writes a word in colours that run into each other.
+func (t theme) glide(word string) (out []span) {
+	if noColor {
+		return []span{{bold, word}}
+	}
+	run, bg := deeper, rgb(t.bg)
+	if t.bg != 0 && .3*bg[0]+.59*bg[1]+.11*bg[2] < 110 {
+		run = bright
+	}
+	for i, r := range word {
+		c := direct | run[i*len(run)/len(word)]
+		if !t.deep {
+			c = nearest(c)
+		}
+		out = append(out, span{bold + after(pen{fg: c}), string(r)})
+	}
+	return out
 }
 
 // fade is how the screen behind a card looks.

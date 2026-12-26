@@ -91,7 +91,7 @@
     const beside = (t, how, tone) => `<span class="dot ${t}">●</span> <span class="${tone}">${tools[t].name} ${how}</span>`
     foot.innerHTML = back && here !== 'claude' ? beside('claude', 'is back', 'yellow') + bar + twice('to go on')
       : last && !(limited && last === 'claude') ? beside(last, 'is open', 'dim') + bar + twice('to go back')
-      : `<span class="wide"><b>agentglide</b>  </span>${here === 'claude' && limited ? 'limit reached' : tools[here].left + '% usage left'}${bar}<b>ctrl + space</b> <span class="dim">menu</span>`
+      : `<span class="wide"><b class="name">agentglide</b>  </span>${here === 'claude' && limited ? 'limit reached' : tools[here].left + '% usage left'}${bar}<b>ctrl + space</b> <span class="dim">menu</span>`
     $('.try time').textContent = limited ? '10:14' : '12:28'
     $('.door.claude small').textContent = limited ? 'limit reached' : back ? 'is back' : tools.claude.left + '% left'
   }

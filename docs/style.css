@@ -112,6 +112,9 @@ button.key:active, .board:active .key, .board.ctrl .key:first-child, .board.spac
 .said > :last-child { margin-bottom: auto; }
 .term pre { font: inherit; white-space: pre-wrap; margin-left: 1.25em; }
 .term b { font-weight: 700; color: #fff; }
+/* The name in the line at the bottom, in the colours that agentglide gives it there. Behind a menu it is grey. */
+.foot .name { color: transparent; background: linear-gradient(90deg, #6aaeff, #b394fa 33%, #f285b5 67%, #f69262); -webkit-background-clip: text; background-clip: text; }
+.asks .foot .name { color: #fff; background: none; }
 .dim { color: #9a9faa; }
 .blue { color: #63a8f8; }
 .green { color: #8fbf6f; }

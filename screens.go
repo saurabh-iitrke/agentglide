@@ -71,7 +71,7 @@ func (h *Host) foot() []span {
 	if c == nil {
 		return nil
 	}
-	name, usage, beside := []span{{bold, app}}, []span(nil), []span(nil)
+	name, usage, beside := h.tty.glide(app), []span(nil), []span(nil)
 	key, does := h.key.Name, " menu"
 	if c.login {
 		beside, does = []span{{c.tool.Colour, "●"}, {faint, " " + c.tool.Name + " asks you to sign in"}}, " to go back"
