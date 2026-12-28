@@ -30,7 +30,8 @@ func anyKeys(t *testing.T, seed uint64) {
 	r := rand.New(rand.NewPCG(seed, 7))
 	some := func(list ...string) string { return list[r.IntN(len(list))] }
 	s := place(t)
-	write(t, s.home+"/.agentglide/settings.json", some(`{"greeted":true}`, `{"greeted":true,"auto":true}`, `{}`))
+	write(t, s.home+"/.agentglide/settings.json", some(`{"greeted":true}`, `{"greeted":true,"auto":true}`, `{}`,
+		`{"greeted":true,"hands":{"prompt":{"tool":"agy","model":"gemini-4-neon","effort":"low"},"prompt check":{"tool":"codex"}},"spared":["claude"]}`))
 	s.start([]string{"LINGER=700ms"}, slices.DeleteFunc([]string{some("claude", "codex", "agy", "")}, func(tool string) bool { return tool == "" })...)
 	time.Sleep(time.Second)
 
@@ -85,9 +86,13 @@ func anyKeys(t *testing.T, seed uint64) {
 		case n < 84:
 			text := some(texts...)
 			press(some(text, text+"\r", pasteStart+text+pasteEnd), r.IntN(60))
-		case n < 88: // what leads to a prompt that is made clear
-			for _, k := range []string{key(), "\x1b[B", "\r", texts[0], some("\t", "\r"), "\r"} {
-				press(k, 40+r.IntN(200))
+		case n < 88: // what leads to a prompt that is made clear, and to who does that
+			way := []string{key(), "\x1b[B", "\r", texts[0]}
+			for range r.IntN(4) {
+				way = append(way, some("\t", "\t\t", "\t\t\t", "\x1b[B"), "\r", some("\x1b[A", "\x1b[B", "\x1b[B\x1b[B"), "\r", some("\x1b[B", "\x1b[D", "\x1b[C", "\x1b"), some("\r", ""))
+			}
+			for _, k := range append(way, "\r", "\r") {
+				press(k, 40+r.IntN(120))
 			}
 		case n < 92:
 			press(fmt.Sprintf("\x1b[<%s;%d;%dM", some("0", "64", "65", "35"), 1+r.IntN(testCols), 1+r.IntN(testRows)), r.IntN(60))

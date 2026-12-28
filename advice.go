@@ -27,15 +27,17 @@ func (h *Host) advice() (out []row) {
 			continue
 		}
 		about := "it has a question for you"
-		if c.piece != nil && c.piece.What != "" {
+		if h.wish.has(c) {
+			about = "about your prompt “" + short(h.wish.rough, 26) + "”"
+		} else if c.piece != nil && c.piece.What != "" {
 			about = "about “" + short(c.piece.What, 26) + "”"
 		}
 		add(c.tool, true, "Answer "+c.tool.Name, about, func() { h.glance(c) })
 	}
 	if w := h.wish; w.waits() {
-		add(w.lead, true, pick(w.stage == wishAsks, "Answer for your prompt", "Your prompt is ready"), "“"+short(w.rough, 34)+"”", h.wished)
+		add(w.face(), true, pick(w.stage == wishAsks, "Answer for your prompt", "Your prompt is ready"), "“"+short(w.rough, 34)+"”", h.wished)
 	} else if w != nil && w.stage == wishWords {
-		add(w.lead, true, "Your prompt is not ready", short(w.why, 38), h.wished)
+		add(w.face(), true, "Your prompt is not ready", short(w.why, 38), h.wished)
 	}
 	if f == nil || f.login {
 		return out
@@ -130,7 +132,8 @@ func (h *Host) clearer(c *child) *Tool {
 		return nil
 	}
 	lead := h.leads()
-	if t := h.writer(lead); t != nil && t != lead && !h.set.spares(t) { // it can do that itself, but there is no need to suggest it
+	chosen, _ := h.chose(writing, lead)
+	if t := h.writer(lead); t != nil && (t != lead || t == chosen) { // it can do that itself, but there is no need to suggest it
 		return t
 	}
 	return nil

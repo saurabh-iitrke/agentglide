@@ -29,6 +29,7 @@ type row struct {
 	plain        bool                        // and still not faint: it only says something
 	ready        bool                        // a tool that can be used now
 	boxed, brief bool                        // where there is room, next to the others like it: in a box, or only as words
+	goesOn       bool                        // and from this box to the next one
 	advice       bool                        // agentglide suggests it
 	stops        []stop                      // the picture while the cursor is on it
 	tool         *Tool                       // its model can be changed from here
@@ -43,6 +44,8 @@ type card struct {
 	art           func(t theme, w int) [][]span // a picture
 	live          bool                          // which moves
 	field         *field                        // a text to write
+	under         bool                          // the cursor is not in it but on the answers under it
+	below         string                        // what those are for
 	body          []string                      // a text to read, over the answers or without any; plain lines are wrapped
 	page          func(w int) []string          // the same, laid out for this width
 	long          int                           // how many lines that has
@@ -55,8 +58,6 @@ type card struct {
 	col           float64         // where the cursor was last between things next to each other
 	enter, esc    string          // what these keys do
 	done          func()          // the text is written
-	tab           func()          // and this changes what happens with it
-	tabs          string
 	close         func()
 	jump          bool                                          // the menu key goes to the other tool
 	raw           func(b []byte) (used bool)                    // sees what is typed before anything else
@@ -148,6 +149,9 @@ func (c *card) move(by int) {
 		i = pick(by < 0, a-1, b)
 	}
 }
+
+// here is whether the cursor is on this answer.
+func (c *card) here(i int) bool { return i == c.sel && (c.field == nil || c.under) }
 
 // along takes it to what is next to it on the same line, and says whether there is
 // such a line.
@@ -252,11 +256,14 @@ func (c *card) lines(t theme, w, rows, tight int) (out []string) {
 		gap()
 	}
 	if f := c.field; f != nil && in >= 8 {
-		ground, line := t.ground(.08), t.tones(.3)
+		ground, line, below := t.ground(.08), t.tones(.3), 0
+		if len(c.list) > 0 {
+			below = c.high(tight) + 1
+		}
 		put := func(spans ...span) { // a line of the box
 			raw(t.write(paper, []span{{"", "  "}}, 2) + t.write(ground, spans, in) + t.write(paper, nil, w-4-in))
 		}
-		high := min(max(3, len(f.rows(in-5))), max(1, min(8, rows-len(out)-7)))
+		high := min(max(3, len(f.rows(in-5))), max(1, min(8, rows-len(out)-7-below)))
 		put(span{line, "╭" + strings.Repeat("─", in-2) + "╮"})
 		text := f.draw(in-4, high)
 		for i := range high {
@@ -264,9 +271,17 @@ func (c *card) lines(t theme, w, rows, tight int) (out []string) {
 			if i < len(text) {
 				l = trim(text[i], in-4)
 			}
+			for j := range l {
+				if c.under && l[j].style == "7" { // the cursor is somewhere else
+					l[j].style = pick(len(f.text) == 0, faint, "")
+				}
+			}
 			put(append(append([]span{{line, "│ "}}, l...), span{"", strings.Repeat(" ", max(0, in-4-wide(l)))}, span{line, " │"})...)
 		}
 		put(span{line, "╰" + strings.Repeat("─", in-2) + "╯"})
+		if len(c.list) > 0 {
+			gap()
+		}
 	}
 
 	end := pick(c.keys() == nil, 1, pick(tight < 2, 3, 2)) + pick(tight == 0 && c.keys() != nil, 1, 0) + pick(c.scale == nil, 0, pick(tight == 0, 2, 1))
@@ -313,7 +328,7 @@ func (c *card) lines(t theme, w, rows, tight int) (out []string) {
 		case c.wide && r.brief:
 			line, x := t.write(paper, []span{{"", " "}}, 1), 1
 			for j, r := range group {
-				here := a+j == c.sel
+				here := c.here(a + j)
 				spans := []span{{pick(here, bold, ""), pick(here, "▌", " ") + r.label}, {pick(r.hot, green, faint), pick(r.note == "", "", " "+r.note)}, {"", " "}}
 				n := wide(spans)
 				line += t.write(pick(here, chosen, paper), spans, n) + t.write(paper, nil, 2)
@@ -325,7 +340,7 @@ func (c *card) lines(t theme, w, rows, tight int) (out []string) {
 			if !r.off {
 				c.spots = append(c.spots, area{0, len(out), w, 1, i})
 			}
-			here := i == c.sel && !r.off
+			here := c.here(i) && !r.off
 			add(pick(here, chosen, paper), r.spans(t, in, marks[i], labels[i], here)...)
 		}
 		i = b
@@ -408,7 +423,7 @@ func (r row) spans(t theme, in, mark, label int, here bool) []span {
 	end := r.end
 	if end == nil {
 		if text := r.right; r.bar {
-			end = append(gauge(r.left, 8), span{"", fmt.Sprintf("%5.0f%%%s", r.left, text)})
+			end = append(t.smallBattery(r.left, 8), span{"", fmt.Sprintf("%4.0f%%%s", r.left, text)})
 		} else {
 			end = []span{{pick(r.soft || r.off && !r.plain, faint, ""), text}}
 		}
@@ -439,13 +454,14 @@ func (c *card) boxes(t theme, list []row, from, in, y int, add func(string)) {
 	states := slices.ContainsFunc(list, func(r row) bool { return r.note != "" })
 	var lines []string
 	for i, r := range list {
-		for j, l := range r.box(t, w, from+i == c.sel && !r.off, states) {
+		for j, l := range r.box(t, w, c.here(from+i) && !r.off, states) {
+			var gap []span
 			if i == 0 {
 				lines = append(lines, "")
-			} else {
-				lines[j] += t.write(t.ground(.035), nil, between)
+			} else if list[i-1].goesOn && j == 2 {
+				gap = []span{{t.tones(.45), "─▸"}}
 			}
-			lines[j] += l
+			lines[j] += t.write(t.ground(.035), gap, pick(i == 0, 0, between)) + l
 		}
 		if !r.off {
 			c.spots = append(c.spots, area{3 + i*(w+between), y, w, len(lines), from + i})
@@ -464,10 +480,16 @@ func (c *card) keys() (out []span) {
 		}
 		out = append(out, span{bold, key}, span{faint, " " + does})
 	}
-	if c.field != nil {
+	switch {
+	case c.under:
+		add(pick(c.wide, "← →", "↑ ↓"), "move")
+		add("enter", "change")
+		add("esc", "back to your text")
+		return out
+	case c.field != nil:
 		add("enter", c.enter)
-		if c.tab != nil {
-			add("tab", c.tabs)
+		if len(c.list) > 0 {
+			add("↓", c.below)
 		}
 		add("esc", c.esc)
 		return out
@@ -553,10 +575,10 @@ func (t theme) write(ground string, spans []span, w int) string {
 		style := pick(s.style == "", "", ";"+s.style)
 		if s.style == faint {
 			style = t.shade(.62)
-		} else if noColor && s.style != bold {
+		} else if noColor && s.style != bold && s.style != reversed {
 			style = ""
 		}
-		fmt.Fprintf(&b, "\x1b[0%s%sm%s", style, ground, text)
+		fmt.Fprintf(&b, "\x1b[0%s%sm%s", ground, style, text)
 		n += width(text)
 	}
 	fmt.Fprintf(&b, "\x1b[0%sm%s", ground, strings.Repeat(" ", max(0, w-n)))
@@ -708,7 +730,10 @@ func (h *Host) typed(b []byte) {
 		h.early = append(h.early, plain(b)...)
 		return
 	}
-	if c.field != nil {
+	if c.under {
+		h.under(c, b)
+		return
+	} else if c.field != nil {
 		h.written(c, b)
 		return
 	}
@@ -742,7 +767,7 @@ func (h *Host) typed(b []byte) {
 			}
 		case len(c.list) == 0 || c.list[c.sel].off:
 		case k == 'm' && c.list[c.sel].tool != nil:
-			h.models(c, c.list[c.sel].tool)
+			h.models(c, c.list[c.sel].tool, nil)
 		case k == 'p' && c.list[c.sel].text != nil:
 			h.read(c, c.list[c.sel].text())
 		case k == keyEnter:
@@ -771,10 +796,10 @@ func (h *Host) written(c *card, b []byte) {
 		switch raw := plainKey(k); {
 		case raw == "\x1b":
 			c.close()
-		case raw == "\t":
-			if c.tab != nil {
-				c.tab()
-			}
+		case raw == "\t" && len(c.list) > 0:
+			c.under = true
+			h.under(c, b)
+			return
 		case raw == "\r" && f.at > 0 && f.text[f.at-1] == '\\': // as in the tools
 			f.cut(f.at-1, f.at)
 			f.put("\n")
@@ -783,10 +808,52 @@ func (h *Host) written(c *card, b []byte) {
 				c.done()
 			}
 		case !f.key(k):
-			if does := editing[raw]; does == "up" || does == "down" {
-				f.step(pick(does == "up", -1, 1), min(cardWidth, h.tty.cols-2)-11)
+			does := editing[raw]
+			if does != "up" && does != "down" || f.step(pick(does == "up", -1, 1), min(cardWidth, h.tty.cols-2)-11) {
+				continue
+			}
+			if does == "down" && len(c.list) > 0 { // there is no other line in the text
+				c.under = true
+				h.under(c, b)
+				return
 			}
 		}
+	}
+	if h.card == c {
+		h.draw()
+	}
+}
+
+// under is what the user types while the cursor is on the answers under a text. What
+// belongs to the text goes there.
+func (h *Host) under(c *card, b []byte) {
+	for len(b) > 0 && h.card == c {
+		k := keyToken.Find(b)
+		raw := plainKey(k)
+		from, to := c.group(c.sel)
+		switch does := editing[raw]; {
+		case raw == "\x1b" || does == "up" && from == 0 || raw == "\t" && c.sel == len(c.list)-1:
+			c.under = false
+			h.written(c, b[len(k):])
+			return
+		case does == "up":
+			c.move(-1)
+		case does == "down":
+			if to < len(c.list) {
+				c.move(1)
+			}
+		case does == "left" || does == "right":
+			c.along(pick(does == "left", -1, 1))
+		case raw == "\t":
+			c.next()
+		case raw == "\r":
+			c.list[c.sel].pick()
+		case does != "" || raw != "" && raw[0] >= ' ' && raw[0] != 0x7f:
+			c.under = false
+			h.written(c, b)
+			return
+		}
+		b = b[len(k):]
 	}
 	if h.card == c {
 		h.draw()

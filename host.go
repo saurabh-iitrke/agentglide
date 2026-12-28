@@ -761,6 +761,7 @@ func (h *Host) pasted(b []byte) {
 		return
 	}
 	if h.card != nil && h.card.field != nil {
+		h.card.under = false
 		h.card.field.put(unmarked(b))
 		h.draw()
 		return

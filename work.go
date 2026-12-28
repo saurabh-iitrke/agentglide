@@ -435,9 +435,9 @@ func (h *Host) check(t *Tool) {
 }
 
 // task opens t for something else. It knows about the work in the other tools from
-// the start, but does nothing until the user says what.
-func (h *Host) task(t *Tool) {
-	f := h.front
+// the start, but does nothing until the user says what, or has said it in m.
+func (h *Host) task(t *Tool, m mail) {
+	f := h.atWork()
 	h.ready(t, func() {
 		in := h.besides(t)
 		if len(in) == 0 {
@@ -455,7 +455,7 @@ func (h *Host) task(t *Tool) {
 			if h.set.Auto {
 				note += " When you are done, " + home.Name + " gets your answer by itself. End with a question only if you need the user's answer."
 			}
-			c, err := h.start(t, launch{note: note, job: job{kind: aTask, home: home}})
+			c, err := h.start(t, launch{note: note, mail: m, job: job{kind: aTask, home: home}})
 			if err != nil {
 				h.failed(t, err.Error())
 				return
@@ -665,7 +665,7 @@ func (h *Host) watch(c *child) {
 		}
 	}
 	if h.card != nil && h.card.over != nil && h.card.over() {
-		h.shut()
+		h.away()
 	}
 }
 

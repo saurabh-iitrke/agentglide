@@ -95,14 +95,15 @@ func TestClicksInTheMenu(t *testing.T) {
 	}
 }
 
-// A card says the same on a terminal that does not tell its colours.
+// A card says the same on a terminal that does not tell its colours. Only the empty part
+// of a small battery is a thin line there.
 func TestCardsWithoutColours(t *testing.T) {
 	_, cards := everyCard(t)
 	for name, c := range cards {
 		a, _ := c.draw(theme{fg: 0xd5d9e0, bg: 0x16181d, deep: true}, 100, 40)
 		b, _ := c.draw(theme{}, 100, 40)
 		x, y := sgr.ReplaceAllString(strings.Join(a, "\n"), ""), sgr.ReplaceAllString(strings.Join(b, "\n"), "")
-		if x != y {
+		if x != strings.ReplaceAll(y, "▁", "▇") {
 			t.Errorf("%s is not the same without colours:\n%s\n%s", name, x, y)
 		}
 	}

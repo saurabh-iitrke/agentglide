@@ -318,23 +318,48 @@ func (h *Host) modelLeft(t *Tool, m model) string {
 	return ""
 }
 
-// models lets the user choose a model for a tool, and its effort. from comes back
-// after that.
-func (h *Host) models(from *card, t *Tool) {
+// called names a model of a tool with its effort.
+func (h *Host) called(t *Tool, u use) string {
+	m, _ := loadOffer(t).find(u.Model)
+	return m.Name + pick(m.Name == "" || u.Effort == "", "", " · "+u.Effort)
+}
+
+// models lets the user choose a model for a tool, and its effort. After that comes then,
+// or from again.
+func (h *Host) models(from *card, t *Tool, then func()) {
 	from.chose = true // its cursor stays where it is
 	back := func() { h.card = from; from.remake(); h.draw() }
+	if then == nil {
+		then = back
+	}
 	k := h.kid(t)
 	if k != nil && (k.how() == isWorking || k.how() == needsYou) {
 		h.tell(t.Name+" "+k.how(), []string{"You can change its model when it is done."}, back)
 		return
 	}
-	h.scout(time.Minute)
 	was, effort, _ := h.uses(t)
-	had, all := effort, false
+	now, sub := use{was.ID, effort}, ""
+	if k != nil {
+		sub = t.Name + " opens again with it. Your conversation stays." + pick(k.draft, " Text that you have not sent is lost.", "")
+	}
+	h.modelCard(t, sub, now, back, func(u use) {
+		if u != now {
+			h.setModel(t, u, loadOffer(t).Own, then)
+		} else {
+			then()
+		}
+	})
+}
+
+// modelCard shows the models of a tool. now is the one that is in use, and take gets the
+// one that the user chooses.
+func (h *Host) modelCard(t *Tool, sub string, now use, back func(), take func(use)) {
+	h.scout(time.Minute)
+	effort, all := now.Effort, false
 	var list []model
 	c := &card{title: "Model for " + t.Name, esc: "back", close: back}
-	if k != nil {
-		c.sub = []string{t.Name + " opens again with it. Your conversation stays." + pick(k.draft, " Text that you have not sent is lost.", "")}
+	if sub != "" {
+		c.sub = []string{sub}
 	}
 	here := func() (m model) {
 		if c.sel < len(list) {
@@ -344,16 +369,10 @@ func (h *Host) models(from *card, t *Tool) {
 	}
 	c.rows = func() (out []row) {
 		o := loadOffer(t)
-		list = slices.DeleteFunc(slices.Clone(o.Models), func(m model) bool { return m.More && !all && m.ID != was.ID })
+		list = slices.DeleteFunc(slices.Clone(o.Models), func(m model) bool { return m.More && !all && m.ID != now.Model })
 		for _, m := range list {
-			r := row{label: m.Name, note: m.About, right: h.modelLeft(t, m), pick: func() {
-				if u := (use{m.ID, m.effort(effort)}); m.ID != was.ID || u.Effort != had {
-					h.setModel(t, u, o.Own, back)
-				} else {
-					back()
-				}
-			}}
-			if m.ID == was.ID {
+			r := row{label: m.Name, note: m.About, right: h.modelLeft(t, m), pick: func() { take(use{m.ID, m.effort(effort)}) }}
+			if m.ID == now.Model {
 				r.mark, r.tone = "✓", green
 			}
 			if r.right != "" {
@@ -368,9 +387,9 @@ func (h *Host) models(from *card, t *Tool) {
 	}
 	c.first = func(rows []row) int {
 		if all { // the first of those that were not there before
-			return max(0, slices.IndexFunc(list, func(m model) bool { return m.More && m.ID != was.ID }))
+			return max(0, slices.IndexFunc(list, func(m model) bool { return m.More && m.ID != now.Model }))
 		}
-		return max(0, slices.IndexFunc(list, func(m model) bool { return m.ID == was.ID }))
+		return max(0, slices.IndexFunc(list, func(m model) bool { return m.ID == now.Model }))
 	}
 	c.scale = func() (string, []string, int) { return "Effort", here().Levels, here().level(effort) }
 	c.side = func(by int) {

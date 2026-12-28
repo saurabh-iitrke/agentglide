@@ -610,8 +610,8 @@ func everyCard(t *testing.T) (*Host, map[string]*card) {
 	grab := func(name string, open func()) { open(); cards[name] = h.card }
 	grab("menu", h.menu)
 	grab("what", func() { h.what(codex, h.menu) })
-	grab("models", func() { h.models(cards["menu"], claude) })
-	grab("other models", func() { h.kids = h.kids[:1]; h.models(cards["menu"], antigravity) })
+	grab("models", func() { h.models(cards["menu"], claude, nil) })
+	grab("other models", func() { h.kids = h.kids[:1]; h.models(cards["menu"], antigravity, nil) })
 	grab("what, open", func() { h.kids = append(h.kids, other); h.what(antigravity, h.menu) })
 	grab("go back", func() { h.goBack(other) })
 	other.paused, other.heir = true, claude
@@ -663,6 +663,11 @@ func everyCard(t *testing.T) (*Host, map[string]*card) {
 	h.front.typed.put("make the shop search better")
 	grab("menu, advice", h.menu)
 	grab("prompt", func() { h.improve(h.begun()) })
+	places := cards["prompt"].list
+	grab("prompt, who writes", places[0].pick)
+	grab("prompt, its model", h.card.list[2].pick)
+	grab("prompt, who checks", places[1].pick)
+	grab("prompt, who works", places[2].pick)
 	w := wish{lead: claude, rough: "make the shop search better", way: [2]*Tool{codex, antigravity}, models: [2]string{"GPT-6.2-Sol", "Gemini Neon"}, stage: wishWorks}
 	step := func(name string) { // a card keeps the wish that it was made for
 		now := w
@@ -687,6 +692,12 @@ func everyCard(t *testing.T) (*Host, map[string]*card) {
 	front := h.front
 	h.kids, h.front = nil, nil
 	grab("start", h.home)
+	grab("prompt, at the start", func() { h.improve("") })
+	grab("prompt, who works later", h.card.list[2].pick)
+	w.lead = nil
+	step("prompt, for anyone")
+	h.wish = nil
+	grab("auto mode, at the start", func() { h.autoMode(h.home) })
 	h.kids, h.front = []*child{front, other}, front
 	return h, cards
 }
@@ -744,7 +755,7 @@ func TestScreensFit(t *testing.T) {
 	}}
 	last.remake()
 	lines, _ := last.draw(h.tty.theme, 66, 40)
-	has(t, sgr.ReplaceAllString(strings.Join(lines, "\n"), ""), "●  Codex   GPT-6 · high ", "━━━━────   50%")
+	has(t, sgr.ReplaceAllString(strings.Join(lines, "\n"), ""), "●  Codex   GPT-6 · high ", "▇▇▇▇▁▁▁▁╸  50%")
 	// The levels have room next to a long name.
 	last = &card{rows: func() []row { return []row{{mark: "✓", label: "A name of many words (Team)", right: "50%"}} },
 		scale: func() (string, []string, int) { return "Effort", efforts[2:7], 1 }}
@@ -757,7 +768,7 @@ func TestScreensFit(t *testing.T) {
 func TestWhatCardsSay(t *testing.T) {
 	h, cards := everyCard(t)
 	for name, want := range map[string][]string{
-		"menu": {"agentglide", "/tmp  │", "│ ● Claude Code        │", "│ you are here         │", "━─────────   7% left │", "┃ ● Antigravity        ┃", "┃ needs you            ┃", "50% left ┃", "│ ● Codex", "│ back on ",
+		"menu": {"agentglide", "/tmp  │", "│ ● Claude Code        │", "│ you are here         │", "│  ▍    7% left      ╸ │", "┃ ● Antigravity        ┃", "┃ needs you            ┃", "50% left      ╸ ┃", "│ ● Codex", "│ back on ",
 			"Improve a prompt    Auto mode off    Settings", "← → ↑ ↓ move   enter choose   m model   esc close"},
 		"start":                 {"Start something new", "7% left", "Improve a prompt    Auto mode off", "Settings", "esc quit"},
 		"menu, helper":          {"│ helps Claude Code    │", "Working for Claude Code\n", "●  tests for the cart   Codex, GPT-6.2-Sol", "✓●○  1:", "Summary"},
@@ -774,11 +785,20 @@ func TestWhatCardsSay(t *testing.T) {
 		"summary":               {"Since ", "time and limit used", "●  Claude Code   ", "━", "What was done, the newest first", "Add a checkout page", "at work", "Draw the empty cart   Gemini Neon", "Plan it               stopped", "4%", " now ", "today", "7 days"},
 		"one of them":           {"Plan it", "Tool        Claude Code, Big 6", "For         Codex\n", "Limit used  4% of its 5-hour limit", "Changed     2 files"},
 		"settings":              {"Menu key", "ctrl + space", "Share project rules", "━━● on", "Sound", "●── off"},
-		"prompt":                {"Improve a prompt", "Another tool looks at your project", "○", "You", "in your words", "Codex", "makes it clear", "GPT-6.2-Sol", "Claude Code", "does it", "│ make the shop search better", "enter make it clear", "esc back"},
-		"prompt, at work":       {"Codex makes your prompt clear", "“make the shop search better”", "Antigravity", "checks it", "Go on working", "you hear when it is ready", "Stop it"},
-		"prompt, a long act":    {"makes it clear     checks it", "  looks at t…  Gemini Neon        Big 6"},
-		"prompt, asks":          {"Codex asks you", "1 of 2", "Should it also look into the descriptions?", "▌ Yes, names and descriptions   suggested", "Only names", "Something else", "in your own words", "your turn"},
-		"prompt, asks freely":   {"2 of 2", "Which one?", "▌ Write your answer"},
+		"prompt": {"Improve a prompt", "Your request becomes a clear prompt before any work begins.", "│ make the shop search better", "│ ● Codex              │  │ ○ Nobody             │  │ ● Claude Code", "│ makes it clear       │─▸│ checks it            │─▸│ does the work",
+			"│ GPT-6.2-Sol · medium │", "80% left  ▎   ╸ │", "enter make it clear   ↓ choose who does it   esc back"},
+		"prompt, who writes":      {"Who makes your prompt clear?", "▌ ✓  agentglide chooses   Codex now, nobody else can", "●  Claude Code", "●  Codex                GPT-6.2-Sol · medium", "80% left", "●  Antigravity", "enter choose   esc back"},
+		"prompt, its model":       {"Model for Codex", "Only to make prompts clear.", "▌ ✓  GPT-6.2-Sol", "GPT-6.3-Astra", "Effort", "medium", "← → effort"},
+		"prompt, who checks":      {"Who checks your prompt?", "▌ ✓  Nobody        you read it yourself", "●  Codex         makes it clear now"},
+		"prompt, who works":       {"Who does the work?", "It gets the prompt when it is ready.", "▌ ✓  Claude Code   you are here", "●  Codex"},
+		"prompt, at the start":    {"Say in your own words what you want", "○ You choose", "who does the work", "when it is ready"},
+		"prompt, who works later": {"Who does the work?", "▌ ✓  Decide later   when your prompt is ready", "●  Claude Code"},
+		"prompt, for anyone":      {"Your prompt is ready", "You choose", "Who does the work?", "●  Claude Code", "●  Codex", "●  Antigravity", "Change something   say it in your own words"},
+		"auto mode, at the start": {"Auto mode", "Kinds of work in this project"},
+		"prompt, at work":         {"Codex makes your prompt clear", "“make the shop search better”", "Antigravity", "checks it", "Go on working", "you hear when it is ready", "Stop it"},
+		"prompt, a long act":      {"makes it clear     checks it", "  looks at t…  Gemini Neon        Big 6"},
+		"prompt, asks":            {"Codex asks you", "1 of 2", "Should it also look into the descriptions?", "▌ Yes, names and descriptions   suggested", "Only names", "Something else", "in your own words", "your turn"},
+		"prompt, asks freely":     {"2 of 2", "Which one?", "▌ Write your answer"},
 		"prompt, ready": {"Your prompt is ready", "made it clear", "Goal         a search field", "Context      src/Shop.tsx has the list", "             - like Filter.tsx", "Done when    `npm test` passes",
 			"▌ ●  Send it to Claude Code", "it begins at once", "Change something", "Edit the text", "Throw it away", "esc later"},
 		"prompt, checked": {"checked it", "Antigravity has checked it and changed this:", "- The test file is tests/shop.test.ts", "- Said how an empty field behaves"},
@@ -824,8 +844,8 @@ func TestCardsInATinyWindow(t *testing.T) {
 	}
 }
 
-// agentglide's name is written in colours that can be read on any ground.
-func TestNameInColour(t *testing.T) {
+// contrast is how well one colour stands out from another: 1 to 21, as for web pages.
+func contrast(a, b colour) float64 {
 	light := func(c colour) float64 {
 		sum := .05
 		for i, x := range rgb(full(c)) {
@@ -834,6 +854,62 @@ func TestNameInColour(t *testing.T) {
 		}
 		return sum
 	}
+	return max(light(a), light(b)) / min(light(a), light(b))
+}
+
+// A battery is full as far as the limit still goes, and its number can be read in the full
+// part as well as in the empty one.
+func TestBattery(t *testing.T) {
+	const body = 17
+	looks := []theme{{fg: direct | 0xd5d9e0, bg: direct | 0x16181d, deep: true}, {fg: direct | 0xffffff, bg: direct | 0x282c34, deep: true},
+		{fg: direct | 0x1d1f21, bg: direct | 0xffffff, deep: true}, {fg: direct | 0xd5d9e0, bg: direct | 0x16181d}, {deep: true}, {}}
+	for _, look := range looks {
+		before := 0.
+		for left := 0.; left <= 100; left += .5 {
+			v, number := newVT(body+1, 1), fmt.Sprintf("%.0f%% left", left)
+			v.write([]byte(look.write(look.ground(.11), look.battery(left, number, body+1), body+1)), nil)
+			line, is, filled := v.grid[mainScreen][0], look.charge(left), 0.
+			if got := v.text(mainScreen); strings.Count(got, number) != 1 || line[body].text != "╸" {
+				t.Fatalf("%v%%: it says %q", left, got)
+			}
+			for _, c := range line[:body] {
+				if edge := strings.Index("▏▎▍▌▋▊▉", c.text); edge >= 0 && c.pen.fg == is {
+					filled += float64(edge/len("▏")+1) / 8
+				} else if c.pen.bg == is {
+					filled++
+				}
+				if c.pen.bg != 0 && c.pen.fg != 0 && c.pen.fg != is && contrast(c.pen.fg, c.pen.bg) < 4.5 {
+					t.Fatalf("%v%% left on %+v: %q stands out only %.1f to 1", left, look, c.text, contrast(c.pen.fg, c.pen.bg))
+				}
+			}
+			if d := math.Abs(filled - left/100*body); d > .6 || filled < before || filled == 0 {
+				t.Fatalf("%v%% left on %+v: %v of %d columns are full, before it were %v", left, look, filled, body, before)
+			}
+			before = filled
+			small := look.smallBattery(left, 8)
+			if n := strings.Count(small[0].text, "▇"); math.Abs(float64(n)-left/100*8) > pick(left < 7, 1, .5) || wide(small) != 9 {
+				t.Fatalf("%v%% left: %q", left, small)
+			}
+		}
+	}
+	for left, want := range map[float64]colour{0: 0xff453a, 10: 0xff453a, 11: 0xffcc00, 30: 0xffcc00, 31: 0x34c759, 100: 0x34c759} {
+		if got := looks[0].charge(left); got != direct|want {
+			t.Errorf("%v%% left is #%06x, want #%06x", left, got-direct, want)
+		}
+	}
+	noColor = true
+	defer func() { noColor = false }()
+	v := newVT(body+1, 1)
+	v.write([]byte(theme{}.write("", theme{}.battery(50, "50% left", body+1), body+1)), nil)
+	for i, c := range v.grid[mainScreen][0] {
+		if c.pen.bits&reverse != 0 != (i < 9) || c.pen.fg|c.pen.bg != 0 {
+			t.Errorf("without colours column %d is %q, %+v", i, c.text, c.pen)
+		}
+	}
+}
+
+// agentglide's name is written in colours that can be read on any ground.
+func TestNameInColour(t *testing.T) {
 	letters := func(line string) []cell {
 		v := newVT(40, 1)
 		v.write([]byte(line), nil)
@@ -855,8 +931,7 @@ func TestNameInColour(t *testing.T) {
 			for _, c := range letters(paintAll(look.glide(app))) {
 				seen[c.pen.fg] = true
 				for _, bg := range on {
-					a, b := light(c.pen.fg), light(direct|bg)
-					if by := max(a, b) / min(a, b); by < pick(deep && len(on) == 1, 4., 3.) {
+					if by := contrast(c.pen.fg, direct|bg); by < pick(deep && len(on) == 1, 4., 3.) {
 						t.Errorf("on #%06x (any colour: %v) the letter %s stands out only %.1f to 1", bg, deep, c.text, by)
 					}
 				}

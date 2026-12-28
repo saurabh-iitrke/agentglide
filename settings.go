@@ -15,16 +15,26 @@ type settings struct {
 	Sound   bool   `json:"sound,omitempty"`   // when a tool needs the user
 	Auto    bool   `json:"auto,omitempty"`    // agentglide shares out the work
 	Greeted bool   `json:"greeted,omitempty"` // has seen the first screen
-	Way     string `json:"way,omitempty"`     // which tools make a prompt clear, if not the best ones
 
 	Spared []string                     `json:"spared,omitempty"` // tools that get work only when the user chooses them
 	Models map[string]choice            `json:"models,omitempty"` // for each tool
+	Hands  map[string]hand              `json:"hands,omitempty"`  // who makes a prompt clear and who checks it, if the user has chosen that
 	Prefer map[string]map[string]string `json:"prefer,omitempty"` // for each folder and kind of work, the tool that does it in auto mode
 }
 
 func settingsPath() string { return filepath.Join(appHome(), "settings.json") }
 
-func loadSettings() (s settings) { readJSON(settingsPath(), &s); return s }
+func loadSettings() (s settings) {
+	readJSON(settingsPath(), &s)
+	var old struct{ Way string } // 0.4.0 kept only the tools for a prompt, such as "agy+codex"
+	if readJSON(settingsPath(), &old); old.Way != "" && s.Hands == nil {
+		s.Hands = map[string]hand{}
+		for i, id := range strings.SplitN(old.Way, "+", len(prompts)) {
+			s.Hands[prompts[i].Name] = hand{Tool: id}
+		}
+	}
+	return s
+}
 
 func (s settings) save() { writeJSON(settingsPath(), s) }
 

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -32,7 +31,7 @@ func TestPromptMadeClear(t *testing.T) {
 	s.see("Suggested now", "▌ ●  Improve what you typed   “make the shop search better”")
 	time.Sleep(settled)
 	s.send("\r")
-	s.see("Improve a prompt", "You", "in your words", "Codex", "makes it clear", "Claude Code", "does it", "make the shop search better", "enter make it clear")
+	s.see("Improve a prompt", "make the shop search better", "● Codex", "makes it clear", "○ Nobody", "checks it", "● Claude Code", "does the work", "enter make it clear")
 	s.send("\r")
 	s.see("Codex makes your prompt clear", "“make the shop search better”", "you hear when it is ready")
 	args := s.call("codex-helper", 0)
@@ -76,6 +75,7 @@ func TestPromptMadeClear(t *testing.T) {
 }
 
 // A third tool can check the prompt. What the user changes after that is checked again.
+// 0.4.0 kept in the settings only which tools do it.
 func TestPromptChecked(t *testing.T) {
 	t.Parallel()
 	s := opens(place(t), `{"greeted":true,"way":"codex+agy"}`, "claude")
@@ -83,7 +83,7 @@ func TestPromptChecked(t *testing.T) {
 	s.says("agy-helper", "<prompt>\nGoal: a search field that finds names\nContext: src/List.tsx has the list\nDone when: npm test passes\n</prompt>\n<changes>\n- The list is in src/List.tsx\n</changes>",
 		"<prompt>\nGoal: a search field at the top\nDone when: npm test passes\n</prompt>\n<changes>\n</changes>")
 	s.menu("Improve a prompt")
-	s.see("Say in your own words what you want", "Antigravity", "checks it", "tab who does it")
+	s.see("Say in your own words what you want", "● Codex", "GPT-6.2-Sol · medium", "● Antigravity", "checks it", "Gemini Neon · high")
 	s.send("a better search\r")
 	s.see("Your prompt is ready", "src/List.tsx has the list", "Antigravity has checked it and changed this:", "- The list is in src/List.tsx", "checked it")
 	s.hasnt("check it ")
@@ -107,42 +107,95 @@ func TestPromptChecked(t *testing.T) {
 	s.gone("prompt is ready")
 }
 
-// Who makes it clear is chosen with tab, and that is kept.
+// Who makes it clear, and with which model, the user chooses under the text. That is kept.
 func TestWhoMakesItClear(t *testing.T) {
 	t.Parallel()
 	s := opens(place(t), greeted, "claude")
+	set := func() string { return read(t, s.home+"/.agentglide/settings.json") }
 	s.menu("Improve a prompt")
-	s.see("tab who does it")
-	seen := map[string]bool{}
-	for range 6 {
-		seen[regexp.MustCompile(`●─[^\n]*\n[^\n]*\n`).FindString(s.text())] = true
-		s.send("\t")
-		time.Sleep(100 * time.Millisecond)
-	}
-	if len(seen) != 3 { // each of the two, and Antigravity as a check; the models of Codex are too small for that here
-		t.Errorf("%d ways: %v", len(seen), seen)
-	}
-	s.until("Antigravity cannot be chosen", func(text string) bool {
-		if regexp.MustCompile(`You +Antigravity +Claude Code`).MatchString(text) {
-			return true
-		}
-		s.send("\t")
-		time.Sleep(100 * time.Millisecond)
-		return false
-	})
+	s.see("● Codex", "makes it clear", "GPT-6.2-Sol · medium", "○ Nobody", "checks it", "● Claude Code", "does the work", "↓ choose who does it")
+	s.send("a better search\x1b[B\r")
+	s.see("Who makes your prompt clear?", "▌ ✓  agentglide chooses   Codex now, it uses less than Antigravity", "Big 6 · high", "GPT-6.2-Sol · medium", "Gemini Neon · high")
+	s.pick("Antigravity")
+	s.see("Model for Antigravity", "Only to make prompts clear.", "▌ ✓  Gemini Neon", "Team (Carbon)", "Claude Big")
+	time.Sleep(settled)
+	s.send("\x1b[D\r") // with less effort
+	s.see("● Antigravity", "Gemini Neon · low", "a better search", "enter make it clear")
+	has(t, set(), `"hands":{"prompt":{"tool":"agy","model":"gemini-4-neon","effort":"low"}}`)
 	s.set("agy-helper", "slow", "1")
-	s.send("a better search\r")
+	s.send("\r")
 	s.see("Antigravity makes your prompt clear")
-	has(t, read(t, s.home+"/.agentglide/settings.json"), `"way":"agy"`)
+	has(t, s.call("agy-helper", 0), "--model\ngemini-4-neon-low", "“a better search”")
 	s.pick("Stop it")
 	s.gone("makes your prompt clear")
 	s.send(menuKey)
 	s.see(inMenu)
 	s.hasnt("on your prompt")
+
+	s.pick("Improve a prompt")
+	s.see("● Antigravity", "Gemini Neon · low")
+	s.send("\t\r")
+	s.see("▌ ✓  Antigravity", "✦  agentglide chooses   Codex now")
+	s.pick("agentglide chooses")
+	s.see("Improve a prompt", "● Codex", "GPT-6.2-Sol · medium")
+	lacks(t, set(), "hands")
+	s.opened("codex-helper", 0)
 }
 
-// Without a tool open it begins on the first screen, and ends with the tool that is
-// opened with the prompt.
+// The list says why agentglide takes somebody, and it says what is true.
+func TestWhyThatOne(t *testing.T) {
+	for _, p := range []struct {
+		claude, codex, agy float64 // how much is used
+		lead, check        *Tool
+		want               string
+	}{
+		{10, 10, 10, nil, nil, "Claude Code now, it uses less than Codex"},
+		{60, 10, 10, nil, nil, "Codex now, it uses less than Antigravity"},
+		{10, 10, 10, claude, nil, "Codex now, it uses less than Antigravity"},
+		{10, 10, 10, codex, nil, "Claude Code now, it uses less than Antigravity"},
+		{10, 10, 10, claude, codex, "Antigravity now, nobody else can"},
+		{10, 85, 10, claude, nil, "Antigravity now, it has more left than Codex"},
+		{100, 10, 100, codex, nil, "Codex now, nobody else can"},
+		{100, 100, 100, nil, nil, "nobody has room now"},
+	} {
+		h := bench(t, map[*Tool]float64{claude: p.claude, codex: p.codex, antigravity: p.agy})
+		if p.check != nil {
+			h.set.Hands = map[string]hand{proving.Name: {Tool: p.check.ID}}
+		}
+		w := &wish{lead: p.lead}
+		h.hands(w)
+		h.who(&card{}, w, 0, func() {})
+		if got := h.card.list[0].note; got != p.want {
+			t.Errorf("with %v, %v and %v used, %v at work and %v to check it, the list says %q, want %q", p.claude, p.codex, p.agy, p.lead, p.check, got, p.want)
+		}
+	}
+}
+
+// One that cannot do it now is not taken, and the card says why.
+func TestChosenToolAtItsLimit(t *testing.T) {
+	t.Parallel()
+	s := place(t)
+	s.set("agy", "used", "100")
+	opens(s, `{"greeted":true,"hands":{"prompt":{"tool":"agy","model":"gemini-4-neon","effort":"low"}}}`, "claude")
+	s.menu("Improve a prompt")
+	s.see("Antigravity has reached its limit, so it does not make this one clear.", "● Codex", "GPT-6.2-Sol")
+	s.send("\t\r")
+	s.see("Who makes your prompt clear?", "✓  Antigravity", "back at")
+	if s.at() != "agentglide chooses" {
+		t.Errorf("the cursor is on %q", s.at())
+	}
+	s.send("\x1b")
+	s.see("esc back to your text")
+	s.send("\x1b")
+	s.see("↓ choose who does it")
+	s.says("codex-helper", secondDraft)
+	s.send("a better search\r")
+	s.see("Your prompt is ready")
+	has(t, read(t, s.home+"/.agentglide/settings.json"), `"tool":"agy"`) // the next time it can again
+}
+
+// Without a tool open nobody knows who will do the work. The user says it when the prompt
+// is ready.
 func TestPromptFromTheStart(t *testing.T) {
 	t.Parallel()
 	s := opens(place(t), greeted, "claude")
@@ -153,16 +206,142 @@ func TestPromptFromTheStart(t *testing.T) {
 	s.start(nil)
 	s.see("Start something new")
 	s.pick("Improve a prompt")
-	s.see("Say in your own words what you want")
+	s.see("Say in your own words what you want", "● Codex", "○ You choose", "who does the work", "when it is ready")
 	s.send("a better search\r")
-	s.see("Your prompt is ready", "Start Claude Code with it", "Start another tool with it")
-	s.pick("Start another tool with it")
-	s.see("Start which tool with it?", "Codex", "Antigravity")
+	s.see("Your prompt is ready", "You choose", "Who does the work?", "▌ ●  Claude Code", "●  Codex", "●  Antigravity", "Change something")
+	asked := s.call("codex-helper", 0)
+	has(t, asked, "You do one part of the work of another tool, which works in this folder", "into a prompt that another tool can follow without guessing")
+	lacks(t, asked, "Claude Code")
+	s.send("\x1b")
+	s.see("Start something new", "▌ ●  Your prompt is ready")
+	s.pick("Your prompt is ready")
+	s.see("Who does the work?")
 	s.pick("Antigravity")
 	s.see("agy did: Goal: a search field")
 	has(t, s.call("agy", 0), "--prompt-interactive\nGoal: a search field that finds names", "In my own words: “a better search”")
+	s.opened("claude", 1)
 	s.send("quit\r")
 	s.exit(7)
+}
+
+// The user can also say it before. Then the prompt is for that tool.
+func TestWorkerFromTheStart(t *testing.T) {
+	t.Parallel()
+	s := place(t)
+	s.says("codex-helper", secondDraft)
+	s.start(nil)
+	s.see("Start something new", "left")
+	for _, id := range []string{"claude", "codex", "agy"} {
+		s.until("the models of "+id+" are not known", func(string) bool { return exists(s.home + "/.agentglide/models-" + id + ".json") })
+	}
+	s.pick("Improve a prompt")
+	s.see("○ You choose")
+	s.send("a better search\t\t\t\r")
+	s.see("Who does the work?", "▌ ✓  Decide later")
+	s.pick("Antigravity")
+	s.see("Model for Antigravity")
+	s.pick("Claude Big")
+	s.see("● Antigravity", "does the work", "Claude Big · low", "a better search")
+	s.send("\r")
+	s.see("Your prompt is ready", "▌ ●  Start Antigravity with it", "Give it to another tool")
+	has(t, s.call("codex-helper", 0), "You do one part of the work of Antigravity")
+	s.send("\r")
+	s.see("agy did: Goal: a search field")
+	has(t, s.call("agy", 0), "--model\nclaude-big-low", "In my own words: “a better search”")
+}
+
+// A helper that asks something can be the only one that is open. The menu is then like the
+// first screen: nothing is there that a tool could go on with.
+func TestOnlyAHelperIsOpen(t *testing.T) {
+	t.Parallel()
+	s := opens(place(t), greeted, "claude")
+	s.send("quit\r")
+	s.exit(7)
+	s.done = make(chan struct{})
+	s.says("codex-helper", secondDraft)
+	s.set("codex-helper", "asks", "1")
+	s.start(nil)
+	s.see("Start something new")
+	s.pick("Improve a prompt")
+	s.see("○ You choose")
+	s.send("a better search\r")
+	s.see("Codex makes your prompt clear", "Answer Codex")
+	s.pick("Answer Codex")
+	s.see("Codex asks", "codex-helper ASKS: may I?")
+	s.send("\x1b") // later
+	s.see("Start something new", "about your prompt “a better search”")
+	s.pick("Answer Codex")
+	s.see("Codex asks", "prompt “a better search”", "ctrl + space go there")
+	s.send(menuKey + menuKey) // both at once: there, and the menu over it
+	s.see(inMenu)
+	s.send("\x1b")
+	s.until("the helper is not in front", func(text string) bool {
+		return strings.Contains(text, "codex-helper ASKS: may I?") && !strings.Contains(text, "╭")
+	})
+	s.menu("Improve a prompt")
+	s.see("Codex makes your prompt clear") // one prompt at a time
+	s.send("\x1b")
+	s.gone("makes your prompt clear")
+	s.menu("Antigravity")
+	s.see("agy READY")
+	lacks(t, s.call("agy", 0), "Codex") // it has not been told of any work
+	s.send("make a.txt\r")
+	s.see("agy did: make a.txt")
+	s.jump()
+	s.see("Codex asks", "codex-helper ASKS: may I?")
+	s.send("y")
+	s.see("Your prompt is ready")
+	s.jump()
+	s.see("Who does the work?", "you are here")
+	s.pick("Antigravity")
+	s.see("agy did: Goal: a search field")
+	s.opened("agy", 1)
+}
+
+// With a tool open the work can go to another one. It is a task of its own, and the open
+// one keeps its own work.
+func TestPromptForAnotherTool(t *testing.T) {
+	t.Parallel()
+	s := opens(place(t), greeted, "claude")
+	s.says("codex-helper", secondDraft)
+	s.send("make b.txt\r")
+	s.see("claude did: make b.txt")
+	s.send("make the shop search better")
+	s.see("improve this prompt")
+	s.menu("Improve what you typed")
+	s.see("● Claude Code", "does the work")
+	s.send("\x1b[B\x1b[C\x1b[C\r")
+	s.see("Who does the work?", "▌ ✓  Claude Code", "you are here")
+	s.hasnt("Decide later")
+	s.pick("Antigravity")
+	s.see("Model for Antigravity")
+	s.pick("Gemini Neon")
+	s.see("● Antigravity", "does the work", "make the shop search better")
+	s.send("\r")
+	s.see("Your prompt is ready", "▌ ●  Start Antigravity with it")
+	s.pick("Start Antigravity with it")
+	s.see("agy did: Goal: a search field")
+	has(t, s.call("agy", 0), "In my own words: “make the shop search better”")
+	lacks(t, s.session(claude), "a search field")
+	s.jump()
+	s.see("claude did: make b.txt")
+	s.send("make a.txt\r") // nothing is left of what was typed there
+	s.see("claude did: make a.txt")
+	s.opened("claude", 1)
+
+	s.says("codex-helper", secondDraft)
+	s.menu("Improve a prompt")
+	s.see("Say in your own words what you want")
+	s.send("a better search\r")
+	s.see("Send it to Claude Code")
+	s.pick("Give it to another tool")
+	s.see("Who does the work?", "●  Codex", "●  Antigravity")
+	s.hasnt("you are here")
+	s.pick("Antigravity") // which is open already
+	s.until("it has not got the user's own words", func(string) bool {
+		return strings.Contains(s.session(antigravity), "In my own words: “a better search”")
+	})
+	s.opened("agy", 1)
 }
 
 // What can go wrong: the tool that writes it reaches its limit, says nothing that can

@@ -20,9 +20,10 @@ import (
 type wish struct {
 	rough  string    // in the user's words
 	typed  string    // the same as they had begun it in a tool, where it still is
-	lead   *Tool     // who does it in the end
+	lead   *Tool     // who does it in the end, or nil while the user has not said
 	way    [2]*Tool  // who makes it clear, and who checks that; nil is nobody
-	models [2]string // with what
+	with   [2]use    // with what
+	models [2]string // and how that is called
 	stage  int
 	at     int       // which of the two is at work, or was last
 	kids   [2]*child // they stay open until it is sent, for changes
@@ -53,6 +54,7 @@ const (
 
 // What it takes to write such a prompt, and to find what is wrong with one.
 var writing, proving = kind{Name: "prompt", Need: 45}, kind{Name: "prompt check", Need: 53, Skill: checking}
+var prompts = [2]kind{writing, proving}
 
 // waits is whether it is the user's turn.
 func (w *wish) waits() bool { return w != nil && (w.stage == wishAsks || w.stage == wishReady) }
@@ -65,6 +67,9 @@ func (w *wish) says() string {
 	return "Your prompt is ready"
 }
 
+// face is the tool whose colour stands for it.
+func (w *wish) face() *Tool { return pick(w.lead == nil, w.way[0], w.lead) }
+
 func (w *wish) has(c *child) bool { return w != nil && c != nil && slices.Contains(w.kids[:], c) }
 
 // pending is whether a prompt waits for the user, with no open tool that stands for it.
@@ -73,95 +78,137 @@ func (h *Host) pending(o *child) bool {
 	return h.wish.waits() && (o == nil || o.how() != needsYou) && !slices.ContainsFunc(h.kids, func(k *child) bool { return h.wish.has(k) && k.then == nil })
 }
 
-// leads is the tool that has the user's work, or would get it.
-func (h *Host) leads() *Tool {
+// atWork is the open tool that has the user's work now, if there is one.
+func (h *Host) atWork() *child {
 	c := h.front
-	if c != nil && c.tool.of != nil {
+	if c != nil && c.tool.of != nil { // a helper only does a part of it
 		c = h.latest()
 	}
-	if c != nil {
-		return h.holder(c).tool.real()
-	}
-	used := ""
-	readJSON(lastPath(), &used)
-	for _, kept := range []bool{false, true} { // what the user keeps for themselves only if there is nothing else
-		for _, t := range append([]*Tool{toolByID(used)}, tools...) {
-			if t != nil && h.set.spares(t) == kept {
-				if _, _, _, usable := h.remains(t); usable {
-					return t
-				}
-			}
-		}
-	}
-	return claude
+	return h.holder(c)
 }
 
-// plan is a way for a prompt: who makes it clear and who checks that, with their models.
-type plan struct {
-	way    [2]*Tool
-	models [2]string
+// leads is the same as a tool. When none is open it is nil: which one they will take,
+// only they know.
+func (h *Host) leads() *Tool {
+	if c := h.atWork(); c != nil {
+		return c.tool.real()
+	}
+	return nil
 }
 
-func (p plan) String() string {
-	var names []string
-	for _, t := range p.way {
-		if t != nil {
-			names = append(names, t.ID)
-		}
-	}
-	return strings.Join(names, "+")
+// hand is who does one of the two for a prompt, and with what.
+type hand struct {
+	Tool string `json:"tool"`
+	use
 }
 
-// kept counts the tools in it that the user keeps for themselves.
-func (h *Host) kept(p plan) (n int) {
-	for _, t := range p.way {
-		if t != nil && h.set.spares(t) {
-			n++
-		}
+// cannot says why a tool can do nothing for a prompt now, if so.
+func (h *Host) cannot(t *Tool, u use) string {
+	m, _ := loadOffer(t).find(u.Model)
+	switch {
+	case t.path() == "":
+		return "is not installed"
+	case h.signedOut[t]:
+		return "is not signed in"
+	case h.modelOut(t, m) || (t != antigravity || m.ID == "") && h.standing(t).state == spentState:
+		return "has reached its limit"
+	case h.busy(t):
+		return "is busy with a part of your work"
 	}
-	return n
+	return ""
 }
 
-// plans lists the ways that there are now, the best first. It is another tool than the
-// one that does the work. Where there is none, that one does it, in a session of its own.
-// Tools that the user keeps for themselves are there to choose, and come last.
-func (h *Host) plans(lead *Tool) (out []plan) {
-	free := func(k kind, own bool) (list []candidate) {
-		for _, c := range h.choices(k, "small", lead) {
-			if (c.tool == lead) == own && !h.busy(c.tool) && !slices.ContainsFunc(list, func(o candidate) bool { return o.tool == c.tool }) {
-				list = append(list, c)
-			}
-		}
-		return list
-	}
-	writers, checkers := free(writing, false), free(proving, false)
-	if len(writers) == 0 || h.set.spares(writers[0].tool) {
-		writers = append(free(writing, true), writers...)
-	}
-	for _, w := range writers {
-		out = append(out, plan{[2]*Tool{w.tool}, [2]string{w.name}})
-		for _, c := range checkers {
-			if c.tool != w.tool {
-				out = append(out, plan{[2]*Tool{w.tool, c.tool}, [2]string{w.name, c.name}})
-			}
+// fitting is what a tool does something for a prompt with when the user has not chosen
+// that: of its models that are good enough the one that uses the least, or else the one
+// that it has anyway.
+func (h *Host) fitting(k kind, t, lead *Tool) use {
+	for _, c := range h.choices(k, "small", lead) {
+		if c.tool == t {
+			return c.use
 		}
 	}
-	slices.SortStableFunc(out, func(a, b plan) int { return h.kept(a) - h.kept(b) })
-	return out
+	m, effort, _ := h.uses(t)
+	return use{m.ID, effort}
 }
 
-// usual is which of these ways to begin with: the one that the user has chosen the last
-// time, if it is there and has no tool that they keep for themselves, or the best one.
-func (h *Host) usual(ways []plan) int {
-	return max(0, slices.IndexFunc(ways, func(p plan) bool { return p.String() == h.set.Way && h.kept(p) == 0 }))
+// chose is what the user has chosen for one of the two.
+func (h *Host) chose(k kind, lead *Tool) (t *Tool, u use) {
+	c := h.set.Hands[k.Name]
+	if t = toolByID(c.Tool); t == nil {
+		return nil, u
+	}
+	if _, there := loadOffer(t).find(c.Model); !there {
+		return t, h.fitting(k, t, lead)
+	}
+	return t, c.use
+}
+
+// best is who makes a prompt clear when the user has not chosen anyone: another tool than
+// the one that does the work, if there is one with room. A tool that they keep for
+// themselves it never is.
+func (h *Host) best(lead, not *Tool) (c candidate, ok bool) {
+	list := slices.DeleteFunc(h.rank(writing, "small", lead), func(c candidate) bool { return c.tool == not || h.busy(c.tool) })
+	if len(list) == 0 {
+		return c, false
+	}
+	return list[max(0, slices.IndexFunc(list, func(c candidate) bool { return c.tool != lead }))], true
+}
+
+// whyBest says in a few words why agentglide takes that one and not the next best.
+func (h *Host) whyBest(c candidate, w *wish) string {
+	for _, o := range h.rank(writing, "small", w.lead) {
+		if o.tool == c.tool || o.tool == w.lead || o.tool == w.way[1] || h.busy(o.tool) {
+			continue
+		}
+		why := "it does this better"
+		if o.price > c.price {
+			why = "it uses less"
+		} else if o.left < c.left {
+			why = "it has more left"
+		}
+		return why + " than " + o.tool.Name
+	}
+	for _, t := range tools {
+		if h.set.spares(t) && t != c.tool && t != w.lead && t != w.way[1] {
+			return t.Name + " is for you only"
+		}
+	}
+	return "nobody else can"
+}
+
+// put gives one of the two to a tool, or to nobody.
+func (w *wish) put(i int, t *Tool, u use) {
+	w.way[i], w.with[i], w.models[i] = t, u, ""
+	if t != nil {
+		m, _ := loadOffer(t).find(u.Model)
+		w.models[i] = m.Name
+	}
+}
+
+// hands says who makes the prompt clear and who checks it: whom the user has chosen, as
+// long as that one can do it. If one cannot, it returns why.
+func (h *Host) hands(w *wish) (missing []string) {
+	for i, k := range prompts {
+		w.put(i, nil, use{})
+		if t, u := h.chose(k, w.lead); t == nil {
+			continue
+		} else if why := h.cannot(t, u); why == "" {
+			w.put(i, t, u)
+		} else {
+			missing = append(missing, t.Name+" "+why+", so it does not "+pick(i == 0, "make this one clear.", "check this one."))
+		}
+	}
+	if c, ok := h.best(w.lead, w.way[1]); ok && w.way[0] == nil {
+		w.put(0, c.tool, c.use)
+	}
+	return missing
 }
 
 // writer is the tool that makes a prompt clear for lead.
 func (h *Host) writer(lead *Tool) *Tool {
-	if ways := h.plans(lead); len(ways) > 0 {
-		return ways[h.usual(ways)].way[0]
-	}
-	return nil
+	w := wish{lead: lead}
+	h.hands(&w)
+	return w.way[0]
 }
 
 // improve lets the user write what they want, or begins with what they have typed
@@ -176,41 +223,45 @@ func (h *Host) improve(text string) {
 
 func (h *Host) words(w *wish) {
 	back := pick(h.front == nil, h.home, h.menu)
-	ways := h.plans(w.lead)
-	if len(ways) == 0 {
+	missing := h.hands(w)
+	if w.way[0] == nil && !slices.ContainsFunc(h.choices(writing, "small", w.lead), func(c candidate) bool { return !h.busy(c.tool) }) {
 		c := &card{title: "No tool is free for this now", esc: "close", close: back,
 			sub: []string{"It takes one that is signed in, has some of its limit left and is not busy with a part of your work."}}
 		if w.rough != "" { // what they have written is not lost
 			c.page = quoted(w.rough)
+			send := func(t *Tool) {
+				w.text, w.own, h.wish = w.rough, true, w
+				h.fulfil(t)
+			}
 			c.rows = func() []row {
-				return []row{{label: pick(h.kid(w.lead) == nil, "Start "+w.lead.Name+" with your own words", "Send your own words to "+w.lead.Name), pick: func() {
-					w.text, w.own, h.wish = w.rough, true, w
-					h.fulfil(w.lead)
-				}}}
+				if w.lead == nil {
+					return h.workers("Start with your own words", send)
+				}
+				return []row{{label: pick(h.kid(w.lead) == nil, "Start "+w.lead.Name+" with your own words", "Send your own words to "+w.lead.Name), pick: func() { send(w.lead) }}}
 			}
 		}
 		h.open(c)
 		return
 	}
-	i := h.usual(ways)
 	f := &field{hint: "Say in your own words what you want"}
 	f.put(w.rough)
-	c := &card{title: "Improve a prompt", field: f, enter: "make it clear", esc: "back", close: back,
-		sub: []string{pick(w.why == "", "Another tool looks at your project and makes your request clear, before any work begins.", w.why)}}
-	take := func() { w.way, w.models = ways[i].way, ways[i].models }
-	take()
-	c.art = func(t theme, in int) [][]span { return track(t, in, w.stops(h)) }
-	if len(ways) > 1 {
-		c.tabs = "who does it"
-		c.tab = func() {
-			i = (i + 1) % len(ways)
-			take()
-		}
+	c := &card{title: "Improve a prompt", field: f, enter: "make it clear", below: "choose who does it", esc: "back", close: back}
+	about := pick(w.why == "", "Your request becomes a clear prompt before any work begins.", w.why)
+	c.rows = func() []row {
+		c.sub = append([]string{about}, missing...)
+		return h.places(w, func(i int) {
+			h.who(c, w, i, func() {
+				missing, c.under = h.hands(w), false
+				h.card = c
+				c.remake()
+				h.draw()
+			})
+		})
 	}
 	c.done = func() {
-		if way := ways[i].String(); way != h.set.Way && h.kept(ways[i]) == 0 { // one that they keep they choose each time
-			h.set.Way = pick(i == 0, "", way)
-			h.set.save()
+		if w.way[0] == nil { // there are only tools that they keep for themselves
+			c.list[0].pick()
+			return
 		}
 		w.rough, w.why = f.String(), ""
 		h.wish = w
@@ -220,12 +271,171 @@ func (h *Host) words(w *wish) {
 	h.open(c)
 }
 
+// places shows who does what for a prompt, as boxes next to each other.
+func (h *Host) places(w *wish, change func(i int)) []row {
+	out := []row{{label: "Choose a tool", note: "to make it clear"}, {label: "Nobody", note: "checks it"}, {label: "You choose", note: "who does the work", under: "when it is ready"}}
+	for i, t := range []*Tool{w.way[0], w.way[1], w.lead} {
+		if t != nil {
+			u := use{}
+			if i < 2 {
+				u = w.with[i]
+			}
+			out[i] = h.handRow(t, u)
+			out[i].note = []string{"makes it clear", "checks it", "does the work"}[i]
+		} else {
+			out[i].mark, out[i].tone = "○", bold
+		}
+		out[i].boxed, out[i].goesOn, out[i].pick = true, i < 2, func() { change(i) }
+	}
+	return out
+}
+
+// handRow is a tool with the model that it uses for something, and what is left for that.
+func (h *Host) handRow(t *Tool, u use) row {
+	r := h.toolRow(t, t.Name)
+	if r.tool = nil; u.Model == "" {
+		return r
+	}
+	r.under = h.called(t, u)
+	if m, _ := loadOffer(t).find(u.Model); t == antigravity && !h.signedOut[t] { // its Gemini models and the others have limits of their own
+		usage := h.usage(t)
+		usage.Active = agyGroup(m.ID)
+		if left, known := usage.left(time.Now().Unix()); known && !h.modelOut(t, m) {
+			r.left, r.bar, r.right, r.ready, r.soft = left, true, " left", true, false
+		}
+	}
+	return r
+}
+
+// who lets the user choose a tool for one of the three places, and its model. then shows
+// what comes of it.
+func (h *Host) who(from *card, w *wish, i int, then func()) {
+	back := func() { h.card = from; from.remake(); h.draw() }
+	if i == 2 {
+		h.whoWorks(w, back, then)
+		return
+	}
+	k := prompts[i]
+	c := &card{title: pick(i == 0, "Who makes your prompt clear?", "Who checks your prompt?"), esc: "back", close: back,
+		sub: []string{pick(i == 0, "It reads your project and writes the prompt.", "It compares the prompt with your words and your project.") + " Your choice stays."}}
+	keep := func(who hand) {
+		if h.set.Hands == nil {
+			h.set.Hands = map[string]hand{}
+		}
+		if h.set.Hands[k.Name] = who; who.Tool == "" {
+			delete(h.set.Hands, k.Name)
+		}
+		if other := prompts[1-i].Name; who.Tool != "" && h.set.Hands[other].Tool == who.Tool { // nobody checks their own prompt
+			delete(h.set.Hands, other)
+		}
+		h.set.save()
+		then()
+	}
+	c.rows = func() (out []row) {
+		now, with := h.chose(k, w.lead)
+		first := row{mark: "○", label: "Nobody", note: "you read it yourself"}
+		if i == 0 {
+			first = row{mark: "✦", label: app + " chooses", note: "nobody has room now"}
+			if b, ok := h.best(w.lead, w.way[1]); ok {
+				first.note = b.tool.Name + " now, " + h.whyBest(b, w)
+			}
+		}
+		if first.tone, first.pick = green, func() { keep(hand{}) }; now == nil {
+			first.mark = "✓"
+		}
+		out = append(out, first)
+		for _, t := range tools {
+			u := with
+			if t != now {
+				u = h.fitting(k, t, w.lead)
+			}
+			r := h.handRow(t, u)
+			if t == now {
+				r.mark = "✓"
+			}
+			if h.set.spares(t) {
+				r.note = "for you only"
+			}
+			if why := h.cannot(t, u); why != "" {
+				r.off, r.under = true, ""
+				if h.busy(t) {
+					r.note = strings.TrimPrefix(why, "is ")
+				}
+			} else if i == 1 && h.set.Hands[writing.Name].Tool == t.ID {
+				r.off, r.note, r.under = true, "makes it clear", ""
+			} else if i == 1 && t == w.way[0] { // if they take it, somebody else makes it clear
+				r.note = "makes it clear now"
+			}
+			r.pick = func() {
+				if len(loadOffer(t).Models) == 0 {
+					keep(hand{Tool: t.ID})
+					return
+				}
+				c.chose = true
+				h.modelCard(t, pick(i == 0, "Only to make prompts clear.", "Only to check prompts."), u, func() { h.card = c; c.remake(); h.draw() }, func(u use) { keep(hand{t.ID, u}) })
+			}
+			out = append(out, r)
+		}
+		return out
+	}
+	c.first = func(list []row) int {
+		return max(0, slices.IndexFunc(list, func(r row) bool { return r.mark == "✓" && !r.off }))
+	}
+	h.open(c)
+}
+
+// whoWorks lets them say who does the work in the end. That is for this prompt only.
+func (h *Host) whoWorks(w *wish, back, then func()) {
+	c := &card{title: "Who does the work?", sub: []string{"It gets the prompt when it is ready."}, esc: "back", close: back}
+	c.rows = func() []row {
+		list := h.workers("", func(t *Tool) {
+			take := func() { w.lead = t; then() }
+			if h.kid(t) != nil || len(loadOffer(t).Models) == 0 || t.path() == "" {
+				take()
+				return
+			}
+			h.models(c, t, take)
+		})
+		for i, t := range tools {
+			if t == w.lead {
+				list[i].mark = "✓"
+			}
+			list[i].off = list[i].off || t.path() == ""
+		}
+		if h.atWork() == nil {
+			list = append([]row{{mark: pick(w.lead == nil, "✓", "○"), tone: green, label: "Decide later", note: "when your prompt is ready", pick: func() { w.lead = nil; then() }}}, list...)
+		}
+		return list
+	}
+	c.first = func(list []row) int {
+		return max(0, slices.IndexFunc(list, func(r row) bool { return r.mark == "✓" }))
+	}
+	h.open(c)
+}
+
+// workers are the tools that could do the work, as answers on a card.
+func (h *Host) workers(head string, do func(*Tool)) (out []row) {
+	here := h.atWork()
+	for i, t := range tools {
+		r, k := h.toolRow(t, t.Name), h.kid(t)
+		switch {
+		case k != nil && k.paused:
+			r.note, r.off = "paused", true
+		case k != nil:
+			r.note = pick(k == here, "you are here", k.how())
+		}
+		if r.pick = func() { do(t) }; i == 0 {
+			r.head = head
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
 // stops are the places on its way, for the picture.
 func (w *wish) stops(h *Host) []stop {
-	out := []stop{{name: "You", at: past, does: []string{pick(w.stage == wishWords, "in your words", "your words")}}}
-	if w.stage == wishWords {
-		out[0].at = now
-	} else if w.stage == wishAsks {
+	out := []stop{{name: "You", at: past, does: []string{"your words"}}}
+	if w.stage == wishAsks {
 		out[0].at, out[0].way, out[0].does = now, comesBack, []string{"your turn"}
 	}
 	for i, t := range w.way {
@@ -243,6 +453,9 @@ func (w *wish) stops(h *Host) []stop {
 		}
 		out = append(out, s)
 	}
+	if w.lead == nil {
+		return append(out, stop{name: "You choose", does: []string{"who does it"}})
+	}
 	last := stop{name: w.lead.Name, tool: w.lead, does: []string{"does it"}}
 	if m, _, ok := h.uses(w.lead); ok {
 		last.does = append(last.does, m.Name)
@@ -256,7 +469,7 @@ func (h *Host) hire(w *wish, i int, letter string) {
 	w.stage, w.at, w.why, w.done[i] = wishWorks, i, "", false
 	whole := letter
 	if i == 0 && w.text != "" {
-		whole = w.task("change a prompt for "+w.lead.Name+" that was made from a rough request of the user's.") + letter
+		whole = w.task("change a prompt for "+w.who()+" that was made from a rough request of the user's.") + letter
 	}
 	if k := w.kids[i]; k != nil && !k.ended && k.then == nil && k.errand != nil {
 		k.errand.Task = whole // in case another one has to finish this
@@ -264,8 +477,11 @@ func (h *Host) hire(w *wish, i int, letter string) {
 		h.post(k, mail{text: letter})
 		return
 	}
-	e := &errand{ID: fmt.Sprintf("%d-%d", time.Now().UnixNano(), os.Getpid()), From: w.lead.ID, Title: "prompt “" + short(w.rough, 34) + "”",
-		Size: "small", Task: whole, kind: pick(i == 0, writing, proving), only: w.way[i]}
+	e := &errand{ID: fmt.Sprintf("%d-%d", time.Now().UnixNano(), os.Getpid()), Title: "prompt “" + short(w.rough, 34) + "”",
+		Size: "small", Task: whole, kind: prompts[i], only: w.way[i], with: w.with[i]}
+	if w.lead != nil {
+		e.From = w.lead.ID
+	}
 	e.then = func(c *child, said string) { h.heard(w, i, c, said) }
 	w.doing, w.quiet = e, true
 	h.give(e)
@@ -275,6 +491,9 @@ func (h *Host) hire(w *wish, i int, letter string) {
 // takes notes who has it: it can be another one than was asked at first.
 func (h *Host) takes(w *wish, i int, k *child) {
 	w.kids[i], w.way[i] = k, k.tool.real()
+	if k.errand != nil {
+		w.with[i] = k.errand.with
+	}
 	if m, _, ok := h.uses(k.tool); ok {
 		w.models[i] = m.Name
 	}
@@ -509,29 +728,29 @@ func (h *Host) write(title, hint, enter string, then func(string), back func()) 
 func (h *Host) toSend(w *wish, c *card) {
 	c.title = "Your prompt is ready"
 	c.page = w.page
+	c.first = h.lastUsed
 	if w.why != "" {
 		c.sub = []string{w.why}
 	}
 	c.rows = func() (out []row) {
-		to := h.holder(h.kid(w.lead))
-		if to != nil {
-			busy := to.state == "working"
-			out = append(out, row{mark: "●", tone: to.tool.Colour, label: "Send it to " + to.tool.Name, note: pick(busy, "as soon as it is done with its work", "it begins at once"), pick: func() { h.fulfil(to.tool) }})
+		if w.lead == nil {
+			out = h.workers("Who does the work?", h.fulfil)
 		} else {
-			out = append(out, row{mark: "●", tone: w.lead.Colour, label: "Start " + w.lead.Name + " with it", pick: func() { h.fulfil(w.lead) }},
-				row{label: "Start another tool with it", pick: func() { h.otherTool(w) }})
-		}
-		if t := w.way[1]; t == nil || !w.done[1] {
-			for _, p := range h.checksBy(w) {
-				out = append(out, row{mark: "●", tone: p.tool.Colour, label: "Let " + p.tool.Name + " check it", note: "against your words and the project", pick: func() {
-					w.way[1], w.models[1] = p.tool, p.name
-					h.hire(w, 1, w.checkLetter())
-					h.wished()
-				}})
-				break
+			r := row{mark: "●", tone: w.lead.Colour, label: "Start " + w.lead.Name + " with it", pick: func() { h.fulfil(w.lead) }}
+			if to := h.holder(h.kid(w.lead)); to != nil {
+				r = row{mark: "●", tone: to.tool.Colour, label: "Send it to " + to.tool.Name, note: pick(to.state == "working", "as soon as it is done with its work", "it begins at once"), pick: func() { h.fulfil(to.tool) }}
 			}
+			out = []row{r, {label: "Give it to another tool", pick: func() { h.otherTool(w) }}}
 		}
-		return append(out,
+		then := len(out)
+		if t, u := h.checksBy(w); t != nil && !w.done[1] {
+			out = append(out, row{mark: "●", tone: t.Colour, label: "Let " + t.Name + " check it", note: "against your words and the project", pick: func() {
+				w.put(1, t, u)
+				h.hire(w, 1, w.checkLetter())
+				h.wished()
+			}})
+		}
+		out = append(out,
 			row{label: "Change something", note: "say it in your own words", pick: func() {
 				h.write("What should be different?", "Say it in your own words", "tell "+w.way[0].Name, func(s string) {
 					w.own, w.done[1] = true, false
@@ -547,30 +766,28 @@ func (h *Host) toSend(w *wish, c *card) {
 				h.draw()
 			}},
 			row{label: "Throw it away", pick: func() { h.forget(); h.away() }})
+		out[then].gap = true
+		return out
 	}
 }
 
-// checksBy lists who could check the prompt: not the one who wrote it, nor the one who
-// is to follow it.
-func (h *Host) checksBy(w *wish) (out []candidate) {
+// checksBy is who could check the prompt: the one that the user has chosen for that, or
+// the best one. It is not the one who wrote it, nor the one who is to follow it.
+func (h *Host) checksBy(w *wish) (*Tool, use) {
+	if t, u := h.chose(proving, w.lead); t != nil && t != w.way[0] && h.cannot(t, u) == "" {
+		return t, u
+	}
 	for _, c := range h.choices(proving, "small", w.lead) {
-		if c.tool != w.way[0] && c.tool != w.lead {
-			out = append(out, c)
+		if c.tool != w.way[0] && c.tool != w.lead && !h.busy(c.tool) {
+			return c.tool, c.use
 		}
 	}
-	return out
+	return nil, use{}
 }
 
 func (h *Host) otherTool(w *wish) {
-	h.open(&card{title: "Start which tool with it?", esc: "back", close: h.wished, first: firstUsable, rows: func() (out []row) {
-		for _, t := range tools {
-			if t != w.lead {
-				r := h.toolRow(t, t.Name)
-				r.pick = func() { h.fulfil(t) }
-				out = append(out, r)
-			}
-		}
-		return out
+	h.open(&card{title: "Who does the work?", esc: "back", close: h.wished, first: firstUsable, rows: func() []row {
+		return slices.DeleteFunc(h.workers("", h.fulfil), func(r row) bool { return r.label == w.lead.Name })
 	}})
 }
 
@@ -595,20 +812,31 @@ func (h *Host) fulfil(t *Tool) {
 	h.ready(t, func() {
 		h.forget()
 		to := h.kid(t)
-		if to == nil {
+		if to != nil {
+			h.visit(to)
+		}
+		for _, k := range h.kids { // what they had begun to type there is in it now
+			if w.typed == "" || k.typed.lost || k.typed.String() != w.typed || k != to && k.state == "blocked" {
+				continue
+			}
+			if k == to {
+				h.erase(k, func() { h.post(to, m) })
+				return
+			}
+			h.erase(k, func() {})
+		}
+		switch {
+		case to != nil:
+			h.post(to, m)
+		case h.atWork() != nil: // the one that is open keeps its own work
+			h.task(t, m)
+		default:
 			c, err := h.start(t, launch{mail: m})
 			if err != nil {
 				h.failed(t, err.Error())
 				return
 			}
 			h.visit(c)
-			return
-		}
-		h.visit(to)
-		if to.typed.String() == w.typed && w.typed != "" && !to.typed.lost { // it is still there from before
-			h.erase(to, func() { h.post(to, m) })
-		} else {
-			h.post(to, m)
 		}
 	})
 }
@@ -673,14 +901,22 @@ Constraints: what has to stay as it is, and what not to do
 Done when: what has to be true then, and the commands that show it
 </prompt>`
 
+// who is to follow the prompt.
+func (w *wish) who() string {
+	if w.lead == nil {
+		return "another tool"
+	}
+	return w.lead.Name
+}
+
 func (w *wish) task(does string) string {
-	return helperStart + w.lead.Name + ", which works in this folder: you " + does + " You do not do the work itself, and you change no file.\n\n" +
+	return helperStart + w.who() + ", which works in this folder: you " + does + " You do not do the work itself, and you change no file.\n\n" +
 		"The request, in the user's own words:\n\n“" + w.rough + "”\n\n"
 }
 
 func (w *wish) letter(h *Host) string {
-	s := w.task("turn a rough request of the user's into a prompt that " + w.lead.Name + " can follow without guessing.")
-	if c := h.holder(h.kid(w.lead)); c != nil {
+	s := w.task("turn a rough request of the user's into a prompt that " + w.who() + " can follow without guessing.")
+	if c := h.atWork(); c != nil {
 		if past, from := gather(h.record(c), 0); !past.Empty() {
 			s += "What was done here before is in `" + letter(h.cwd, "work", Brief(past, from, h.cwd, nil, false)) + "`. Read it if the request builds on that. Do not name this file in the prompt.\n\n"
 		}
@@ -709,7 +945,7 @@ func (w *wish) changeLetter(s string) string {
 }
 
 func (w *wish) checkLetter() string {
-	s := w.task("check a prompt before " + w.lead.Name + " follows it.")
+	s := w.task("check a prompt before " + w.who() + " follows it.")
 	for i, a := range w.said {
 		s += "Asked “" + w.asks[i].text + "”, the user said: “" + a + "”\n\n"
 	}

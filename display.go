@@ -477,12 +477,23 @@ func rgb(c colour) [3]float64 {
 	return [3]float64{float64(c >> 16 & 0xff), float64(c >> 8 & 0xff), float64(c & 0xff)}
 }
 
+// dark is whether the background is known to be dark.
+func (t theme) dark() bool {
+	bg := rgb(t.bg)
+	return t.bg != 0 && .3*bg[0]+.59*bg[1]+.11*bg[2] < 110
+}
+
 // blend is a colour that is this part of a, the rest of it b.
 func (t theme) blend(a, b colour, part float64) colour {
 	x, y, c := rgb(a), rgb(b), direct
 	for i := range x {
 		c |= colour(math.Round(x[i]*part+y[i]*(1-part))) << (16 - 8*i)
 	}
+	return t.shown(c)
+}
+
+// shown is a colour as the terminal can show it.
+func (t theme) shown(c colour) colour {
 	if !t.deep {
 		return nearest(c)
 	}
@@ -493,6 +504,9 @@ func (t theme) blend(a, b colour, part float64) colour {
 func after(p pen) string {
 	return strings.TrimSuffix(strings.TrimPrefix(p.code(), "\x1b[0"), "m")
 }
+
+// style is the same for a span.
+func (p pen) style() string { return strings.TrimPrefix(after(p), ";") }
 
 // shade is the SGR code for text between the background and full strength, after
 // other codes.
@@ -523,15 +537,9 @@ func (t theme) glide(word string) (out []span) {
 	if noColor {
 		return []span{{bold, word}}
 	}
-	run, bg := deeper, rgb(t.bg)
-	if t.bg != 0 && .3*bg[0]+.59*bg[1]+.11*bg[2] < 110 {
-		run = bright
-	}
+	run := pick(t.dark(), bright, deeper)
 	for i, r := range word {
-		c := direct | run[i*len(run)/len(word)]
-		if !t.deep {
-			c = nearest(c)
-		}
+		c := t.shown(direct | run[i*len(run)/len(word)])
 		out = append(out, span{bold + after(pen{fg: c}), string(r)})
 	}
 	return out

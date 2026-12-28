@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"maps"
 	"math/rand/v2"
 	"slices"
@@ -141,14 +142,13 @@ func TestKeysWhereOneWrites(t *testing.T) {
 	installed(t, "claude")
 	h := openTool(t, claude, 100, 40)
 	for _, form := range []struct{ esc, enter, tab string }{{"\x1b", "\r", "\t"}, {"\x1b[27u", "\x1b[13u", "\x1b[9u"}, {"\x1b[27;1:1u\x1b[27;1:3u", "\x1b[13;1:1u\x1b[13;1:3u", "\x1b[9;1:1u"}} {
-		said, turns := "", 0
+		said := ""
 		ask := func() *field { return h.write("What?", "", "done", func(s string) { said = s; h.shut() }, h.shut) }
 		ask()
-		h.card.tab = func() { turns++ }
 		h.input([]byte("one" + form.tab))
 		h.input([]byte("\x1b[13;2utwo"))
-		if h.input([]byte(form.enter)); said != "one\ntwo" || h.card != nil || turns != 1 {
-			t.Errorf("%q: it says %q, tab was seen %d times, a card: %v", form.enter, said, turns, h.card != nil)
+		if h.input([]byte(form.enter)); said != "one\ntwo" || h.card != nil {
+			t.Errorf("%q: it says %q, a card: %v", form.enter, said, h.card != nil)
 		}
 		said = ""
 		ask()
@@ -165,6 +165,74 @@ func TestKeysWhereOneWrites(t *testing.T) {
 		if got := arrives(h); got != "" {
 			t.Errorf("the tool behind it got %q", got)
 		}
+	}
+}
+
+// Under a text there can be something to choose. The cursor goes there and back, and what
+// belongs to the text goes there from everywhere.
+func TestChoicesUnderAText(t *testing.T) {
+	installed(t, "claude")
+	h := openTool(t, claude, 100, 40)
+	said, picked := "", ""
+	c := &card{title: "What?", field: &field{}, enter: "go", below: "choose", esc: "back", close: h.shut}
+	c.done = func() { said = c.field.String() }
+	c.rows = func() (out []row) {
+		for _, l := range []string{"one", "two", "three"} {
+			out = append(out, row{mark: "●", label: l, boxed: true, pick: func() { picked = l }})
+		}
+		return out
+	}
+	const up, down, right, left = "\x1b[A", "\x1b[B", "\x1b[C", "\x1b[D"
+	for _, wide := range []bool{true, false} {
+		h.tty.cols = pick(wide, 100, 60)
+		for _, p := range []struct{ keys, text, picked, said, at string }{
+			{"ab\r", "ab", "", "ab", ""},                              // the text comes first
+			{"ab" + down, "ab", "", "", "one"},                        // there is no line under it
+			{"ab" + down + "\r", "ab", "one", "", "one"},              // enter is for where the cursor is
+			{"ab\t\t\r", "ab", "two", "", "two"},                      // tab goes through all of them
+			{"ab\t\t\t\t\r", "ab", "", "ab", ""},                      // and back to the text
+			{"a\nb" + up + down + down, "a\nb", "", "", "one"},        // first through the lines of the text
+			{"ab" + down + up + "c", "abc", "", "", ""},               // up from there is the text
+			{"ab" + down + "\x1b[27u" + "c\r", "abc", "", "abc", ""},  // and so it is with esc
+			{"ab" + down + "cd", "abcd", "", "", ""},                  // letters are for the text
+			{"ab" + down + "\x7f\r", "a", "", "a", ""},                // like all that changes it
+			{"ab" + down + "\x1b[13;1:1u", "ab", "one", "", "one"},    // enter as other terminals send it
+			{"ab" + down + "\x1b[5~\x1b[1;1:3B", "ab", "", "", "one"}, // what means nothing here changes nothing
+			{"ab" + down + pick(wide, right, down) + "\r", "ab", "two", "", "two"},
+			{"ab" + down + pick(wide, right+right+right+left, down+down+down+up) + "\r", "ab", "two", "", "two"},
+			{"ab" + down + pasteStart + "c\rd" + pasteEnd, "abc\nd", "", "", ""},
+		} {
+			c.field, c.under, c.sel, said, picked = &field{}, false, 0, "", ""
+			h.open(c)
+			h.input([]byte(p.keys))
+			at := ""
+			if c.under {
+				at = c.list[c.sel].label
+			}
+			if got := string(c.field.text); got != p.text || said != p.said || picked != p.picked || at != p.at {
+				t.Errorf("wide %v, %q: the text is %q, said %q, picked %q, the cursor is on %q; want %+v", wide, p.keys, got, said, picked, at, p)
+			}
+			lines, _ := h.tty.fit(c)
+			text := strings.Join(lines, "\n")
+			if keys := sgr.ReplaceAllString(text, ""); strings.Contains(keys, "enter go   ↓ choose   esc back") == c.under || strings.Contains(keys, "enter change   esc back to your text") != c.under {
+				t.Errorf("%q: the keys are not those for the place where the cursor is:\n%s", p.keys, keys)
+			}
+			if n := strings.Count(text, "\x1b[0;7"); n != pick(c.under, 0, 1) {
+				t.Errorf("%q: the text has %d cursors", p.keys, n)
+			}
+		}
+	}
+	// The mouse chooses at once, and a click beside them goes back to the text.
+	h.tty.cols = 100
+	c.under, picked = false, ""
+	h.open(c)
+	s := c.spots[1]
+	click := func(x, y int) { h.input(fmt.Appendf(nil, "\x1b[<0;%d;%dM", h.tty.cardLeft+x+1, h.tty.cardTop+y+1)) }
+	if click(s.x+2, s.y+1); picked != "two" || !c.under {
+		t.Errorf("a click has picked %q", picked)
+	}
+	if click(4, 1); c.under || h.card != c {
+		t.Error("a click beside them does not go back to the text")
 	}
 }
 

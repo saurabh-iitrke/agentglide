@@ -2,13 +2,14 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
 )
 
-// The pictures on agentglide's cards. Each tool has its colour, and a thick line is
-// what it does or what it has left.
+// The pictures on agentglide's cards. Each tool has its colour, a thick line is what
+// it does, and a battery is what it has left.
 
 // tint is the colour of a tool, to be mixed with others.
 func (t *Tool) tint() colour {
@@ -62,12 +63,66 @@ func (r row) box(t theme, w int, here, states bool) (out []string) {
 	}
 	add([]span{{faint, model}})
 	if r.bar {
-		number := fmt.Sprintf("%4.0f%%%s", r.left, r.right)
-		add(gauge(r.left, w-4-width(number)), span{"", number})
+		add(t.battery(r.left, fmt.Sprintf("%.0f%%%s", r.left, r.right), w-4))
 	} else {
 		add([]span{{pick(r.ready, "", faint), r.right}})
 	}
 	return append(out, t.write(ground, []span{{edge, line[4] + bar + line[5]}}, w))
+}
+
+// charge is the colour that fills a battery. It says how much is left, as on a phone, and
+// never which tool that is: the dots are for that.
+func (t theme) charge(left float64) colour {
+	return t.shown(direct | level[colour](left, 0x34c759, 0xffcc00, 0xff453a))
+}
+
+// rest is the colour of the empty part of a battery, or 0 when the ground is not known.
+// Black words can be read on it as well as on the full part.
+func (t theme) rest() colour {
+	switch {
+	case !t.known():
+		return 0
+	case t.dark():
+		return t.blend(direct|0xffffff, t.bg, .5)
+	}
+	return t.blend(direct, t.bg, .2)
+}
+
+// battery draws on w columns how much of a limit is left, with the number in it. Without
+// colours the full part of it is reversed.
+func (t theme) battery(left float64, text string, w int) (out []span) {
+	w-- // for its tip
+	text = clipTo(text, w)
+	c, rest, black := t.charge(left), t.rest(), t.shown(direct)
+	full := pick(noColor, reversed, pen{fg: black, bg: c, bits: thick}.style())
+	edge, empty := pen{fg: c, bg: rest}.style(), pen{fg: pick(rest == 0, 0, black), bg: rest, bits: thick}.style()
+	eighths := max(int(math.Round(left/100*float64(w)*8)), 4) // of a column: also the last percent can be seen
+	from := (w - width(text)) / 2
+	for i, r := range []rune(fit(strings.Repeat(" ", from)+text, w)) {
+		style, part, words := empty, eighths-8*i, i >= from && i < from+width(text)
+		switch {
+		case part >= 8 || part >= 4 && words:
+			style = full
+		case part > 0 && !words:
+			style, r = edge, []rune("▏▎▍▌▋▊▉")[part-1]
+		}
+		if n := len(out); n > 0 && out[n-1].style == style {
+			out[n-1].text += string(r)
+		} else {
+			out = append(out, span{style, string(r)})
+		}
+	}
+	return append(out, span{t.shell(), "╸"})
+}
+
+// shell is the style of what is drawn in the colour of the empty part.
+func (t theme) shell() string { return pick(t.known(), pen{fg: t.rest()}.style(), faint) }
+
+// smallBattery is one for a list, with room for w columns. It is a little lower than a
+// line, so that it does not touch the next one.
+func (t theme) smallBattery(left float64, w int) []span {
+	n := min(max(int(math.Round(left/100*float64(w))), 1), w)
+	return []span{{pen{fg: t.charge(left)}.style(), strings.Repeat("▇", n)}, {t.shell(), strings.Repeat(pick(t.known(), "▇", "▁"), w-n) + "╸"}}
 }
 
 // stop is one who does something with a piece of work, on the line that it goes along.
@@ -117,7 +172,7 @@ func (t theme) run(from, to colour, n, bright int) (out []span) {
 		if d := i - bright; bright >= 0 && d >= -2 && d <= 0 && t.known() {
 			c = t.blend(t.fg, c, 1+float64(d)*.3)
 		}
-		out = append(out, span{after(pen{fg: c})[1:], "━"})
+		out = append(out, span{pen{fg: c}.style(), "━"})
 	}
 	return out
 }

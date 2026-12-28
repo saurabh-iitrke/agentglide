@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"math"
 	"os"
 	"regexp"
 	"strings"
@@ -26,6 +25,8 @@ const (
 	red    = "31"
 	green  = "32"
 	yellow = "33"
+
+	reversed = "1;7" // bold too, for terminals without colours
 )
 
 // span is a piece of text in one style.
@@ -49,24 +50,14 @@ func paintAll(spans []span) string {
 }
 
 // level is the colour for a limit of which this much is left, in percent.
-func level(left float64, calm string) string {
+func level[T any](left float64, calm, low, out T) T {
 	switch {
 	case left <= 10:
-		return red
+		return out
 	case left <= 30:
-		return yellow
+		return low
 	}
 	return calm
-}
-
-// gauge draws how much of a limit is left. Its colour says how much, never which
-// tool: that is what the dots are for.
-func gauge(left float64, w int) []span {
-	n := min(int(math.Round(left/100*float64(w))), w)
-	if left > 0 {
-		n = max(n, 1)
-	}
-	return []span{{level(left, green), strings.Repeat("━", n)}, {faint, strings.Repeat("─", w-n)}}
 }
 
 var sgr = regexp.MustCompile(`\x1b\[[0-9;]*m`)

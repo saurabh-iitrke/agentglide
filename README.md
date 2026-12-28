@@ -110,8 +110,19 @@ first screen.
    and how to see that it is done. Send it, change it, or let a third tool check it against
    your words and the project.
 
-Your own words are sent with it, and they count where the two differ. Press `tab` to
-choose who writes the prompt and who checks it. You can go on working meanwhile.
+Your own words are sent with it, and they count where the two differ. You can go on
+working meanwhile.
+
+**You choose who does what.** Under your text you see who makes it clear, who checks it
+and who does the work. Press `↓` to change that.
+
+- **Who makes it clear, and who checks it:** choose the tool, its model and its effort.
+  Your choice stays until you change it. Before you choose, nobody checks it, and
+  agentglide decides who makes it clear: a tool that is not doing the work, with a model
+  that is good enough, uses little and has enough of its limit left. The list says why.
+- **Who does the work:** the tool that is open. You can choose another one for this
+  prompt. On the first screen nothing is assumed: you choose before, or when the prompt
+  is ready.
 
 ### Auto mode
 
@@ -234,8 +245,8 @@ left of each.
   each model. `stats.go`: what was done and used.
 - `wish.go`: makes a prompt clear. `advice.go`: what the menu suggests. `peek.go`: answers
   a tool's question from another one.
-- `menu.go`, `screens.go`, `settings.go`: the menus. `pictures.go`: the lines, bars and
-  switches in them. `field.go`: where you write.
+- `menu.go`, `screens.go`, `settings.go`: the menus. `pictures.go`: the lines,
+  batteries and switches in them. `field.go`: where you write.
 - `status.go`, `codex.go`: what the tools report. `state.go`: what is kept.
 
 `go build -o bin/agentglide .` builds it, with Go 1.26. `go test -race .` plays

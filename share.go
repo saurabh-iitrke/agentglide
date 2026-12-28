@@ -42,6 +42,7 @@ type errand struct {
 	// For what agentglide itself lets a tool do for the user.
 	then  func(c *child, said string) // gets the answer, or nothing and why
 	only  *Tool                       // who has to do it
+	with  use                         // and with what
 	about string                      // what it is, for the summary
 }
 
@@ -130,7 +131,8 @@ func (h *Host) errands() {
 
 // unfinished writes down for the next one that c has begun with a part and cannot finish it.
 func (h *Host) unfinished(e *errand, c *child) {
-	if e.only = nil; e.then == nil {
+	e.only = nil
+	if e.then == nil {
 		part := h.lastWords(c)
 		e.Task += "\n\n" + c.tool.Name + " had begun with this and had to stop, so some of it may be done. Look at the files first." +
 			pick(part == "", "", " Its last words: "+clip(part, 1500))
@@ -141,6 +143,11 @@ func (h *Host) unfinished(e *errand, c *child) {
 // spare keeps a tool for the user, or lets agentglide use it by itself again. A part of
 // the work that it has now goes to somebody else, unless the user is looking at it.
 func (h *Host) spare(t *Tool) {
+	for _, k := range prompts { // what they chose before that does not count any more
+		if h.set.Hands[k.Name].Tool == t.ID {
+			delete(h.set.Hands, k.Name)
+		}
+	}
 	h.set.spare(t)
 	for _, c := range slices.Clone(h.kids) {
 		if e := c.errand; h.set.spares(t) && c.tool.real() == t && e != nil && e.then == nil && c.then == nil && c != h.front {
@@ -283,9 +290,14 @@ func (h *Host) give(e *errand) {
 		self("The user wants this kind of work to stay with you.")
 		return
 	}
-	list := slices.DeleteFunc(h.choices(e.kind, e.Size, lead, e.tried...), func(c candidate) bool {
-		return h.busy(c.tool) || c.tool != e.only && (e.only != nil || h.set.spares(c.tool))
-	})
+	list := slices.DeleteFunc(h.rank(e.kind, e.Size, lead, e.tried...), func(c candidate) bool { return h.busy(c.tool) })
+	if t := e.only; t != nil { // the user has seen who it is, or has chosen it
+		if why := h.cannot(t, e.with); why != "" {
+			self(t.Name + " " + why + ".")
+			return
+		}
+		list = []candidate{{tool: t, use: e.with}}
+	}
 	if len(list) == 0 {
 		self("No other model is free for it now, or has enough left of its limit.")
 		return
@@ -313,6 +325,7 @@ func (h *Host) give(e *errand) {
 		return
 	}
 	if c.errand = e; e.then != nil {
+		e.with = best.use
 		return
 	}
 	with := best.name + pick(best.use.Effort == "", "", " at "+best.use.Effort+" effort")

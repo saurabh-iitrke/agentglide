@@ -148,7 +148,7 @@ func (h *Host) foot() []span {
 		} else if c.refused != nil || h.standing(c.tool).state == spentState {
 			usage = []span{{yellow, "limit reached"}}
 		} else if ok {
-			usage = []span{{level(left, ""), fmt.Sprintf("%.0f%% usage left", left)}}
+			usage = []span{{level(left, "", yellow, red), fmt.Sprintf("%.0f%% usage left", left)}}
 			if end := h.emptyAt(c.tool); end > 0 {
 				usage = append(usage, span{yellow, ", until about " + time.Unix(end, 0).Format("15:04")})
 			}
@@ -295,10 +295,10 @@ func (h *Host) toolBox(t *Tool) row {
 		r.note = pick(h.set.spares(t), "for you only", "free")
 	}
 	if c := h.kid(helpers[t]); k == nil && c != nil && c.errand != nil {
-		if r.note = "helps " + toolByID(c.errand.From).Name; c.errand.then != nil {
-			if r.note = "on your prompt"; c.piece != nil {
-				r.clock = stopwatch(c.piece.took())
-			}
+		if c.errand.then == nil {
+			r.note = "helps " + toolByID(c.errand.From).Name
+		} else if r.note = "on your prompt"; c.piece != nil {
+			r.clock = stopwatch(c.piece.took())
 		}
 	}
 	return r
@@ -394,9 +394,8 @@ func (h *Host) menu() {
 func (h *Host) choose(t *Tool) {
 	f, k := h.front, h.kid(t)
 	if f != nil && f.tool.of != nil { // a helper has no work of its own that could go on elsewhere
-		if lead := h.latest(); lead != nil {
-			h.visit(lead)
-			f = lead
+		if f = h.latest(); f != nil {
+			h.visit(f)
 		}
 	}
 	switch {
@@ -484,7 +483,7 @@ func (h *Host) what(t *Tool, back func()) {
 			return pick(why != "", why, m.whole())
 		}
 	}, stops: pair(goesOn, "you stay here", "changes nothing")}
-	other := row{label: "Do another task", note: "something new, " + me + " goes on", pick: func() { h.task(t) }, stops: pair(apartNow, "goes on", "waits for your words")}
+	other := row{label: "Do another task", note: "something new, " + me + " goes on", pick: func() { h.task(t, mail{}) }, stops: pair(apartNow, "goes on", "waits for your words")}
 	some := len(h.record(f)) > 0 // or there is nothing to go on with
 	c.rows = func() []row {
 		list := []row{carryOn, check, other}
@@ -513,7 +512,7 @@ func (h *Host) what(t *Tool, back func()) {
 		if len(loadOffer(t).Models) > 0 {
 			with := h.with(t)
 			with = pick(with == "", "as set in "+t.Name, with+pick(strings.Contains(with, " · "), " effort", ""))
-			list = append(list, row{gap: true, label: "Model", note: with, pick: func() { c.sel = 0; h.models(c, t) }})
+			list = append(list, row{gap: true, label: "Model", note: with, pick: func() { c.sel = 0; h.models(c, t, nil) }})
 		}
 		if home := h.homeOf(f, t); h.regains(home) && c.sub == nil { // not on the way back
 			c.sub = []string{"Auto mode: " + home.Name + " goes on when it is done."}
@@ -659,7 +658,7 @@ func (h *Host) limit(k *child) {
 		}
 		list := h.carriers(t, nil)
 		if others != "" && len(loadOffer(t).Models) > 1 {
-			list = slices.Insert(list, 0, row{mark: "●", tone: t.Colour, label: "Stay in " + t.Name, note: "with another model", ready: true, pick: func() { h.models(c, t) }})
+			list = slices.Insert(list, 0, row{mark: "●", tone: t.Colour, label: "Stay in " + t.Name, note: "with another model", ready: true, pick: func() { h.models(c, t, nil) }})
 		}
 		list = append(list, row{mark: "◷", tone: yellow, label: "Wait for " + t.Name, right: when, soft: true, pick: h.shut})
 		if heir != nil && !c.due.IsZero() {
@@ -786,13 +785,17 @@ func (h *Host) mayUse(from *card) {
 
 // whoDoes says who would get a kind of work now.
 func (h *Host) whoDoes(k kind, lead *Tool) row {
+	stays, tone := "stays in your tool", ""
+	if lead != nil {
+		stays, tone = "stays in "+lead.Name, lead.Colour
+	}
 	if h.set.prefers(h.cwd, k.Name) == keeps {
-		return row{mark: "●", tone: lead.Colour, label: k.Name, note: "your choice", right: "stays in " + lead.Name}
+		return row{mark: "●", tone: tone, label: k.Name, note: "your choice", right: stays}
 	}
 	list := h.rank(k, "medium", lead)
 	if len(list) == 0 {
 		none := len(h.choices(k, "medium", lead)) == 0
-		return row{label: k.Name, right: pick(none, "nobody has room now", "stays in "+lead.Name), soft: true}
+		return row{label: k.Name, right: pick(none, "nobody has room now", stays), soft: true}
 	}
 	b := list[0]
 	return row{mark: "●", tone: b.tool.Colour, label: k.Name, note: b.reason, under: b.room, right: b.name}
@@ -820,7 +823,10 @@ func progress(steps []Step) (out []span) {
 func (h *Host) prefer(from *card, k kind) {
 	from.chose = true
 	back := func() { h.card = from; from.remake(); h.draw() }
-	lead := h.leads()
+	tone := ""
+	if lead := h.leads(); lead != nil {
+		tone = lead.Colour
+	}
 	h.open(&card{title: "Who does “" + k.Name + "”?", sub: []string{"For this project."}, esc: "back", close: back, first: func(list []row) int {
 		return max(0, slices.IndexFunc(list, func(r row) bool { return r.right != "" }))
 	}, rows: func() (out []row) {
@@ -835,7 +841,7 @@ func (h *Host) prefer(from *card, k kind) {
 				out[len(out)-1].off = h.set.spares(t)
 			}
 		}
-		add(keeps, "●", lead.Colour, "Nobody else", "it stays where you work")
+		add(keeps, "●", tone, "Nobody else", "it stays where you work")
 		return out
 	}})
 }
@@ -930,16 +936,21 @@ func (h *Host) home() {
 		if len(past) > 0 || list[0].advice {
 			return 0
 		}
-		used := ""
-		readJSON(lastPath(), &used)
-		for i, t := range tools {
-			if _, _, _, usable := h.remains(t); t.ID == used && usable {
-				return i
-			}
-		}
-		return firstUsable(list)
+		return h.lastUsed(list)
 	}
 	h.open(c)
+}
+
+// lastUsed is where a list has the tool that the user has opened last, or the first one
+// that can be used now.
+func (h *Host) lastUsed(list []row) int {
+	used := ""
+	readJSON(lastPath(), &used)
+	t := toolByID(used)
+	if i := slices.IndexFunc(list, func(r row) bool { return t != nil && r.label == t.Name && r.ready && !r.off }); i >= 0 {
+		return i
+	}
+	return firstUsable(list)
 }
 
 func (h *Host) older() {

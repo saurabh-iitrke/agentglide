@@ -18,7 +18,7 @@ func TestKeptTool(t *testing.T) {
 	writeJSON(lastPath(), "codex")
 	c := &child{tool: claude, vt: newVT(100, 39), state: "idle", steady: "idle", started: time.Now()}
 	c.typed.put("make the shop search better")
-	h.kids = []*child{c}
+	h.kids, h.front = []*child{c}, c
 	look := func() (got []string) {
 		say := func(what string, tool *Tool) {
 			name := "nobody"
@@ -27,9 +27,6 @@ func TestKeptTool(t *testing.T) {
 			}
 			got = append(got, what+" "+name)
 		}
-		h.front = nil
-		say("the prompt is for", h.leads())
-		h.front = c
 		say("parts go to", h.rank(tests, "medium", claude)[0].tool)
 		say("checks go to", h.reviewer(claude))
 		say("at a limit", h.successor(claude))
@@ -42,9 +39,9 @@ func TestKeptTool(t *testing.T) {
 		return append(got, "to choose from "+strings.Join(others, ", "), "tests by "+h.set.prefers(h.cwd, "tests"),
 			"gets work back "+strconv.FormatBool(h.regains(codex)), "goes on after a limit "+strconv.FormatBool(!h.tells(codex)))
 	}
-	free := []string{"the prompt is for Codex", "parts go to Codex", "checks go to Codex", "at a limit Codex", "the prompt is by Codex", "suggested is Codex",
+	free := []string{"parts go to Codex", "checks go to Codex", "at a limit Codex", "the prompt is by Codex", "suggested is Codex",
 		"to choose from Codex, Antigravity", "tests by codex", "gets work back true", "goes on after a limit true"}
-	kept := []string{"the prompt is for Claude Code", "parts go to Claude Code", "checks go to Antigravity", "at a limit Antigravity", "the prompt is by Antigravity", "suggested is Antigravity",
+	kept := []string{"parts go to Claude Code", "checks go to Antigravity", "at a limit Antigravity", "the prompt is by Antigravity", "suggested is Antigravity",
 		"to choose from Antigravity, Codex", "tests by ", "gets work back false", "goes on after a limit false"}
 	for i, want := range [][]string{free, kept, free} {
 		if i > 0 {
@@ -57,13 +54,11 @@ func TestKeptTool(t *testing.T) {
 			t.Errorf("step %d: the file has %q", i, s.Spared)
 		}
 	}
-	// Who has written the last prompt is suggested for the next one.
-	h.set.Way = "agy"
-	if by, said := h.writer(claude), h.clearer(c); by != antigravity || said != antigravity {
-		t.Errorf("after a prompt by Antigravity the next one is by %s, and the menu suggests %s", by.Name, said.Name)
+	h.front = nil // then nobody knows who will do the work
+	if lead := h.leads(); lead != nil {
+		t.Errorf("without a tool open the prompt is for %s", lead.Name)
 	}
-	h.set.Way = ""
-
+	h.front = c
 	h.spare(codex)
 	for _, c := range h.rank(tests, "medium", claude) {
 		if c.tool == codex {
@@ -73,30 +68,49 @@ func TestKeptTool(t *testing.T) {
 	if list := h.choices(tests, "medium", claude); list[len(list)-1].tool != codex {
 		t.Errorf("the user cannot choose it: %q", names(list))
 	}
-	// Ways with it are there for a prompt, after all others, and none of them is kept
-	// for the next time.
-	ways := func() (out []string) {
-		for _, p := range h.plans(claude) {
-			out = append(out, p.String())
+	// The user can choose it for a prompt too, and then that counts.
+	card := func() (got []string) {
+		for _, r := range h.card.list {
+			got = append(got, strings.TrimSpace(r.mark+" "+r.label+" "+r.note)+pick(r.off, ", off", ""))
 		}
-		return out
+		return got
 	}
-	if got := ways(); !slices.Equal(got, []string{"agy", "agy+codex", "codex", "codex+agy"}) {
-		t.Errorf("a prompt can go by %q", got)
-	}
-	h.set.Way = "codex"
 	h.improve("a better search")
-	if got := h.card.art(h.tty.theme, 90); !strings.Contains(paintAll(got[1]), "Antigravity") || strings.Contains(paintAll(got[1]), "Codex") {
-		t.Errorf("at first the prompt goes by %q", paintAll(got[1]))
+	if got := card(); !slices.Equal(got, []string{"● Antigravity makes it clear", "○ Nobody checks it", "● Claude Code does the work"}) {
+		t.Errorf("at first the prompt goes by %q", got)
 	}
-	// Without another tool the one in front does it itself.
+	h.card.list[0].pick()
+	if got := card(); !slices.Equal(got, []string{"✓ agentglide chooses Antigravity now, Codex is for you only", "● Claude Code", "● Codex for you only", "● Antigravity"}) {
+		t.Errorf("there is to choose from %q", got)
+	}
+	h.card.list[2].pick() // Codex
+	h.card.list[1].pick() // GPT-6.2-Astra
+	if got := h.set.Hands[writing.Name]; h.writer(claude) != codex || h.clearer(c) != codex || got.Model != "gpt-6.2-astra" {
+		t.Errorf("chosen for prompts is %+v, and the next one is by %s", got, h.writer(claude).Name)
+	}
+	h.spare(codex) // what they have chosen before they keep it does not count after that
+	if h.spare(codex); h.writer(claude) != antigravity || len(loadSettings().Hands) > 0 {
+		t.Errorf("after it was turned off the next prompt is by %s", h.writer(claude).Name)
+	}
+	// Without another tool the one in front does it itself, and without any the user has to
+	// choose one.
 	h.signedOut[antigravity] = true
-	if got := ways(); !slices.Equal(got, []string{"claude", "claude+codex", "codex"}) {
-		t.Errorf("with only two tools it can go by %q", got)
+	if got := h.writer(claude); got != claude {
+		t.Errorf("with only two tools a prompt is by %v", got)
 	}
 	if h.wish = nil; h.clearer(c) != nil || h.successor(claude) != nil || h.reviewer(claude) != nil {
 		t.Error("it suggests a tool that the user keeps for themselves")
 	}
+	h.spare(claude)
+	h.improve("a better search")
+	if got := card(); h.writer(claude) != nil || got[0] != "○ Choose a tool to make it clear" {
+		t.Errorf("with both of them kept a prompt goes by %q", got)
+	}
+	if h.input([]byte("\r")); h.card.title != "Who makes your prompt clear?" {
+		t.Errorf("enter shows %q", h.card.title)
+	}
+	h.shut()
+	h.spare(claude)
 	// The one in front can be kept too: then nothing goes to its smaller models.
 	h.signedOut[antigravity] = false
 	h.spare(claude)

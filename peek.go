@@ -14,7 +14,7 @@ func (h *Host) glance(c *child) {
 	if c.ended || c == h.front {
 		return
 	}
-	h.open(&card{peek: c, enter: h.key.Name, close: h.shut, over: func() bool {
+	h.open(&card{peek: c, enter: h.key.Name, close: h.away, over: func() bool {
 		if c.ended {
 			return true
 		}
@@ -74,13 +74,13 @@ func (h *Host) peeked(c *card, b []byte) {
 		if press {
 			h.visit(k)
 		}
-		if h.card == c && end < len(b) {
-			h.peeked(c, b[end:])
+		if end < len(b) {
+			h.typedOn(b[end:])
 		}
 		return
 	}
 	if readKey(b) == keyEsc {
-		h.shut()
+		h.away()
 		return
 	}
 	if b = suspendKey.without(ctrlC.without(b)); len(b) > 0 {
@@ -125,10 +125,14 @@ func (h *Host) clicked(t token) {
 	x, y := p[1]-1-h.tty.cardLeft, p[2]-1-h.tty.cardTop
 	for _, s := range c.spots {
 		if x >= s.x && x < s.x+s.w && y >= s.y && y < s.y+s.h && s.row < len(c.list) {
-			c.sel, c.chose, c.due = s.row, true, time.Time{}
+			c.sel, c.chose, c.under, c.due = s.row, true, c.field != nil, time.Time{}
 			h.draw()
 			c.list[s.row].pick()
 			return
 		}
+	}
+	if c.under { // back to the text
+		c.under = false
+		h.draw()
 	}
 }

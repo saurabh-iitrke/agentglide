@@ -89,6 +89,7 @@ type candidate struct {
 	part float64 // of its shortest limit, in percent, about
 
 	reason, room string // why it, and what is left of its limit
+	price, left  float64
 }
 
 var older = regexp.MustCompile(`(?i)^(previous|legacy)`)
@@ -125,7 +126,7 @@ func (h *Host) choices(k kind, size string, lead *Tool, not ...*Tool) (out []can
 					continue
 				}
 				price := r.price*sizes[size] + settling*f.in/1e6
-				c := candidate{tool: t, use: use{m.ID, pick(len(m.Levels) > 0, r.effort, "")}, name: m.Name, part: price * h.perDollar(t)}
+				c := candidate{tool: t, use: use{m.ID, pick(len(m.Levels) > 0, r.effort, "")}, name: m.Name, part: price * h.perDollar(t), price: price, left: left}
 				if c.part > left-3 {
 					break // it would run out in the middle
 				}
@@ -198,7 +199,7 @@ func (h *Host) learn() {
 			percent[p.Tool] += p.Percent
 			dollars[p.Tool] += p.Worth
 		}
-		if p.For != "" {
+		if p.Need > 0 { // agentglide has given it to somebody
 			tried[p.Tool+p.Kind]++
 			if p.End == itsFailed || p.End == itsLimit {
 				failed[p.Tool+p.Kind]++
