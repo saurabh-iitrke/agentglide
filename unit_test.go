@@ -119,6 +119,23 @@ var claudeLog = strings.Replace(`{"type":"user","timestamp":"2026-12-22T10:00:00
 {"type":"assistant","isApiErrorMessage":true,"error":"rate_limit","timestamp":"2026-12-22T11:00:02Z","message":{"content":[{"type":"text","text":"You've hit your weekly limit"}]}}
 {"type":"assistant","timestamp":"2026-12-22T11:0`, "FAKEKEY", "sk-ant-api03-"+strings.Repeat("x1", 20), 1)
 
+// A command that esc has stopped was not declined, or the next tool would keep away
+// from it.
+func TestStoppedCommand(t *testing.T) {
+	path := write(t, t.TempDir()+"/s.jsonl", `{"type":"user","timestamp":"2026-12-22T10:00:00Z","origin":{"kind":"human"},"message":{"content":"Build it"}}
+{"type":"assistant","timestamp":"2026-12-22T10:00:01Z","message":{"content":[{"type":"tool_use","id":"a","name":"Bash","input":{"command":"make all"}}]}}
+{"type":"user","timestamp":"2026-12-22T10:00:02Z","message":{"content":[{"type":"tool_result","tool_use_id":"a","is_error":true,"content":"The user doesn't want to proceed with this tool use. Correction to the text above: this call was stopped while running, not refused before it ran."}]}}
+{"type":"user","timestamp":"2026-12-22T10:00:02Z","message":{"content":[{"type":"text","text":"[Request interrupted by user for tool use]"}]}}
+`)
+	s, err := claude.Read(path, period{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := Brief(s, "Claude Code", "/w", nil, true)
+	has(t, b, "Build it", "make all (cut off before it finished)")
+	lacks(t, b, "declined: ", "interrupted")
+}
+
 func TestClaudeSession(t *testing.T) {
 	path := write(t, t.TempDir()+"/s.jsonl", claudeLog)
 	s, err := claude.Read(path, period{})
@@ -264,7 +281,7 @@ func TestGoalSurvivesANewRun(t *testing.T) {
 		log := encode(object{"type": "USER_INPUT", "created_at": time.Now(), "content": opening}) + "\n" +
 			encode(object{"type": "USER_INPUT", "created_at": time.Now(), "content": "Now add XLSX"}) + "\n"
 		path := write(t, t.TempDir()+"/t.jsonl", log)
-		m, resume := handOver([]leg{{tool: antigravity, ref: SessionRef{"a", path}}}, "", claude, "/none", false, []string{"Codex is open as well."})
+		m, resume := handOver([]leg{{tool: antigravity, ref: SessionRef{"a", path}}}, "", claude, "/none", false, []string{"Codex is open as well."}, "")
 		if resume != "" || !strings.HasPrefix(m.text, "Carry on from Antigravity: Build the importer\n\nRead `"+m.file+"` first.") {
 			t.Errorf("%s: %q %q", name, m.text, resume)
 		}
@@ -333,8 +350,8 @@ func TestWordsNextToAMessage(t *testing.T) {
 	write(t, d+"/a.txt", "two\n")
 	path := write(t, t.TempDir()+"/s.jsonl", claudeLine("user", "Push it with "+secret)+claudeLine("assistant", "Done."))
 	mine := []leg{{tool: claude, ref: SessionRef{"a", path}}}
-	work, _ := handOver(mine, "", codex, d, false, nil)
-	since, _ := handOver([]leg{{tool: codex, ref: SessionRef{"b", path}, tree: "x"}, mine[0]}, "y", codex, d, false, nil)
+	work, _ := handOver(mine, "", codex, d, false, nil, "")
+	since, _ := handOver([]leg{{tool: codex, ref: SessionRef{"b", path}, tree: "x"}, mine[0]}, "y", codex, d, false, nil, "")
 	check, why := checkRequest(mine, []string{base}, d, time.Time{})
 	s, _ := claude.Read(path, period{})
 	for name, m := range map[string]mail{"work": work, "since": since, "check " + why: check,
@@ -574,15 +591,111 @@ func openTool(t *testing.T, tool *Tool, cols, rows int) *Host {
 	return h
 }
 
-// The cards and the line at the bottom must fit any window.
-func TestScreensFit(t *testing.T) {
+// everyCard is a host with a tool open, and all the cards that it can show.
+func everyCard(t *testing.T) (*Host, map[string]*card) {
+	t.Helper()
 	installed(t, "claude", "agy", "codex")
 	now := time.Now().Unix()
 	saveUsage(claude, Usage{Updated: now, Windows: []Window{{"", "5h", 93, now + 4000}, {"", "week", 28, now + 90000}}})
 	saveUsage(antigravity, Usage{Updated: now, Active: agyGemini, Windows: []Window{{agyGemini, "5h", 100, now + 4000}, {agyOther, "week", 50, now + 90000}}})
 	saveUsage(codex, Usage{Updated: now, Windows: []Window{{"", "month", 100, now + 900000}}})
 	h := openTool(t, claude, 100, 40)
+	h.cwd = "/tmp" // short enough to be read in full
 	other := &child{tool: antigravity, vt: newVT(100, 39), steady: "blocked", started: time.Now()}
+	h.kids = append(h.kids, other)
+	writeJSON(offerPath(claude), offer{Own: use{"big", "xhigh"}, Models: []model{
+		{ID: "big", Name: "Big 6", About: "For all the work that needs a lot of thinking", Levels: efforts}, {ID: "old", Name: "Big 5", More: true}, {ID: "small", Name: "Small 6"}}})
+	writeJSON(offerPath(antigravity), offer{Models: []model{{ID: "gemini-4-neon", Name: "Gemini Neon", Levels: efforts[2:5], Usual: "medium"}, {ID: "claude-big", Name: "Claude Big"}}})
+	cards := map[string]*card{}
+	grab := func(name string, open func()) { open(); cards[name] = h.card }
+	grab("menu", h.menu)
+	grab("what", func() { h.what(codex, h.menu) })
+	grab("models", func() { h.models(cards["menu"], claude) })
+	grab("other models", func() { h.kids = h.kids[:1]; h.models(cards["menu"], antigravity) })
+	grab("what, open", func() { h.kids = append(h.kids, other); h.what(antigravity, h.menu) })
+	grab("go back", func() { h.goBack(other) })
+	other.paused, other.heir = true, claude
+	writeJSON(sessionPath(h.run, claude), SessionRef{"1", offerPath(claude)})
+	grab("what, paused", func() { h.what(antigravity, h.menu) })
+	grab("left", func() { h.leftWith(other, h.front, 0) })
+	other.wake()
+	grab("limit", func() { h.limit(h.front) })
+	h.set.Auto = true
+	grab("limit, auto", func() { h.limit(h.front) })
+	grab("what, auto", func() { h.what(codex, h.menu) })
+	grab("what, open, auto", func() { h.what(antigravity, h.menu) })
+	h.set.Auto = false
+	grab("settings", func() { h.settings(h.menu) })
+	grab("welcome", func() { h.welcome(nil) })
+	grab("message", func() {
+		h.tell("Codex closed right away", []string{"", strings.Repeat("a long line ", 20), strong(codex.Install)}, nil)
+	})
+
+	// Work with a helper, and what has come of it.
+	writeJSON(usagePath(codex), Usage{Updated: now, Windows: []Window{{"", "5h", 20, now + 9000}}})
+	writeJSON(offerPath(codex), offer{Own: use{"sol", "medium"}, Models: []model{{ID: "sol", Name: "GPT-6.2-Sol", Levels: efforts[2:7]}, {ID: "astra", Name: "GPT-6.3-Astra", Levels: efforts[2:7]}}})
+	e := &errand{From: "claude", Title: "tests for the cart", kind: kind{Name: "tests", Need: 45}}
+	h.kids = append(h.kids, &child{tool: helpers[codex], vt: newVT(100, 39), steady: "working", errand: e, piece: &piece{Tool: "codex", What: e.Title, Began: now - 65},
+		steps: []Step{{Status: "completed"}, {Status: "in_progress"}, {Status: "pending"}}})
+	h.front.piece = &piece{Tool: "claude", What: "Add a checkout page", Began: now - 90}
+	h.pieces = []*piece{{Tool: "agy", Model: "Gemini Neon", What: "Draw the empty cart", Began: now - 600, Ended: now - 500, End: itsDone, Tokens: tokens{In: 5000, Out: 900}, Said: "It is in cart.svg."},
+		{Tool: "claude", Model: "Big 6", What: "Plan it", Began: now - 900, Ended: now - 700, End: itsStopped, Limit: "5h", Percent: 4, Worth: .2, Files: 2, For: "codex"}}
+	h.kinds = []kind{{"page styles", 49, design}, {"docs", 24, ""}}
+	grab("menu, helper", h.menu)
+	grab("auto mode", func() { h.autoMode(h.menu) })
+	grab("who does it", func() { h.prefer(cards["auto mode"], h.kinds[0]) })
+	grab("tools", func() { h.mayUse(cards["auto mode"]) })
+	h.set.Spared = []string{"codex"}
+	grab("auto mode, one kept", func() { h.autoMode(h.menu) })
+	grab("who does it, one kept", func() { h.prefer(cards["auto mode, one kept"], h.kinds[0]) })
+	grab("tools, one kept", func() { h.mayUse(cards["auto mode, one kept"]) })
+	h.set.Spared = nil
+	grab("summary", func() { h.summary(h.menu) })
+	grab("one of them", func() { h.detail(cards["summary"], *h.pieces[1]) })
+	h.kids, h.front.piece, h.front.typed = h.kids[:2], nil, field{}
+
+	// A prompt on its way.
+	h.unchecked = 3
+	grab("menu, changes", h.menu)
+	h.set.Spared = []string{"codex"}
+	grab("menu, one kept", h.menu)
+	h.set.Spared = nil
+	h.front.typed.put("make the shop search better")
+	grab("menu, advice", h.menu)
+	grab("prompt", func() { h.improve(h.begun()) })
+	w := wish{lead: claude, rough: "make the shop search better", way: [2]*Tool{codex, antigravity}, models: [2]string{"GPT-6.2-Sol", "Gemini Neon"}, stage: wishWorks}
+	step := func(name string) { // a card keeps the wish that it was made for
+		now := w
+		h.wish = &now
+		grab(name, h.wished)
+	}
+	step("prompt, at work")
+	busy := &child{tool: helpers[codex], vt: newVT(100, 39), steady: "working", act: "looks at the history and runs all the tests", piece: &piece{Tool: "codex", Began: now - 78}}
+	w.kids[0] = busy
+	step("prompt, a long act")
+	w.kids[0] = nil
+	w.text, w.done[0], w.stage = "Goal: a search field\nContext: src/Shop.tsx has the list, and it is long enough that this line does not fit on one row of a card\n- like Filter.tsx\nDone when: `npm test` passes", true, wishAsks
+	w.asks = []question{{"Should it also look into the descriptions?", []string{"Yes, names and descriptions", "Only names"}}, {"Which one?", nil}}
+	step("prompt, asks")
+	w.said = []string{"Only names"}
+	step("prompt, asks freely")
+	w.stage, w.done[1], w.fixes = wishReady, true, "- The test file is tests/shop.test.ts\n- Said how an empty field behaves"
+	step("prompt, checked")
+	w.done[1], w.way[1] = false, nil
+	step("prompt, ready")
+	h.wish = nil
+	front := h.front
+	h.kids, h.front = nil, nil
+	grab("start", h.home)
+	h.kids, h.front = []*child{front, other}, front
+	return h, cards
+}
+
+// The cards and the line at the bottom must fit any window.
+func TestScreensFit(t *testing.T) {
+	h, cards := everyCard(t)
+	other := h.kids[1]
+	h.unchecked, h.front.typed = 0, field{}
 	plain := func(s []span) string { return sgr.ReplaceAllString(paintAll(s), "") }
 	for h.tty.cols = 20; h.tty.cols <= 160; h.tty.cols++ {
 		h.kids = h.kids[:1]
@@ -600,73 +713,115 @@ func TestScreensFit(t *testing.T) {
 	if l := plain(h.foot()); l != "  agentglide  7% usage left  │  ● Antigravity needs you  │  ctrl + space + space to answer" {
 		t.Error(l)
 	}
-	writeJSON(offerPath(claude), offer{Own: use{"big", "xhigh"}, Models: []model{
-		{ID: "big", Name: "Big 6", About: "For all the work that needs a lot of thinking", Levels: efforts}, {ID: "old", Name: "Big 5", More: true}, {ID: "small", Name: "Small 6"}}})
-	writeJSON(offerPath(antigravity), offer{Models: []model{{ID: "gemini-4-neon", Name: "Gemini Neon", Levels: efforts[2:5], Usual: "medium"}, {ID: "claude-big", Name: "Claude Big"}}})
-	var cards []*card
-	grab := func(open func()) { open(); cards = append(cards, h.card) }
-	grab(h.menu)
-	grab(func() { h.what(codex) })
-	grab(func() { h.models(cards[0], claude) })
-	grab(func() { h.kids = h.kids[:1]; h.models(cards[0], antigravity) })
-	grab(func() { h.kids = append(h.kids, other); h.what(antigravity) })
-	grab(func() { h.goBack(other) })
-	grab(func() { h.limit(h.front) })
-	grab(func() { h.settings(h.menu) })
-	grab(func() { h.welcome(nil) })
-	grab(h.home)
-	grab(func() {
-		h.tell("Codex closed right away", []string{"", strings.Repeat("a long line ", 20), strong(codex.Install)}, nil)
-	})
-	for i, c := range cards {
-		// Nothing is cut in a small window, except what a tool writes about its models.
-		lines, _ := c.draw(h.tty.theme, 66, 40)
-		if text := sgr.ReplaceAllString(strings.Join(lines, "\n"), ""); i != 2 && strings.Contains(strings.Replace(text, "│  …", "", 1), "…") {
-			t.Error(text)
+	other.paused, other.heir = true, claude
+	if l := plain(h.foot()); l != "  agentglide  7% usage left  │  ● Antigravity is paused  │  ctrl + space + space to go there" {
+		t.Error(l)
+	}
+	for name, c := range cards {
+		for cols, cut := range map[int]string{66: "models, other models, auto mode, summary, prompt, a long act", 100: "models, prompt, a long act"} { // what a tool writes about its models can be long
+			lines, _ := c.draw(h.tty.theme, cols, 40)
+			if text := sgr.ReplaceAllString(strings.Join(lines, "\n"), ""); strings.Contains(text, "…") && !strings.Contains(cut, name) {
+				t.Errorf("%s: something is cut at %d columns:\n%s", name, cols, text)
+			}
 		}
 		for cols := 20; cols <= 130; cols += 5 {
 			for rows := 6; rows <= 50; rows += 4 {
 				lines, w := c.draw(h.tty.theme, cols, rows)
 				if len(lines) > rows || w > cols {
-					t.Fatalf("card %d takes %dx%d of %dx%d", i, w, len(lines), cols, rows)
+					t.Fatalf("%s takes %dx%d of %dx%d", name, w, len(lines), cols, rows)
 				}
 				for _, l := range lines {
 					if width(l) != w {
-						t.Fatalf("card %d at %d columns: %d wide, want %d: %q", i, cols, width(l), w, sgr.ReplaceAllString(l, ""))
+						t.Fatalf("%s at %d columns: %d wide, want %d: %q", name, cols, width(l), w, sgr.ReplaceAllString(l, ""))
 					}
 				}
 			}
 		}
 	}
-	// A window can become smaller than anything that is shown in it.
-	for h.tty.cols = 1; h.tty.cols < 24; h.tty.cols++ {
-		for h.tty.rows = 1; h.tty.rows < 13; h.tty.rows++ {
-			h.front.vt.resize(h.tty.cols, h.tty.room())
-			for _, c := range cards {
-				h.card, h.tty.over = c, nil
-				h.draw()
-			}
-			h.shut()
-			h.output(h.front, []byte("text \x1b[5;9Hmore\r\n\r\n\r\n"))
-			h.tty.b.Reset()
-		}
-	}
 	last := &card{rows: func() []row {
 		return []row{{mark: "●", label: "Continue “A long name of the last session”", right: "just now"},
-			{head: "Start something new", mark: "●", label: "Codex", note: "GPT-6 · high", gauge: gauge(50, 10), right: "  50%"}}
+			{head: "Start something new", mark: "●", label: "Codex", under: "GPT-6 · high", bar: true, left: 50}}
 	}}
 	last.remake()
 	lines, _ := last.draw(h.tty.theme, 66, 40)
-	has(t, sgr.ReplaceAllString(strings.Join(lines, "\n"), ""), "●  Codex   GPT-6 · high ", "━━━━━─────  50%")
+	has(t, sgr.ReplaceAllString(strings.Join(lines, "\n"), ""), "●  Codex   GPT-6 · high ", "━━━━────   50%")
 	// The levels have room next to a long name.
 	last = &card{rows: func() []row { return []row{{mark: "✓", label: "A name of many words (Team)", right: "50%"}} },
 		scale: func() (string, []string, int) { return "Effort", efforts[2:7], 1 }}
 	last.remake()
 	lines, _ = last.draw(h.tty.theme, 56, 40)
 	has(t, sgr.ReplaceAllString(strings.Join(lines, "\n"), ""), "Effort    low  medium  high  xhigh  max ")
-	lines, _ = cards[0].draw(h.tty.theme, 100, 40)
-	text := sgr.ReplaceAllString(strings.Join(lines, "\n"), "")
-	has(t, text, "Choose a tool", "usage left  │", "●  Claude Code   you are here", "7%  │", "▌ ●  Antigravity   needs you", "50%  │", "●  Codex", "back on ", "Settings", "↑ ↓ move   enter choose   m model   esc close")
+}
+
+// What each card says, on a terminal of the usual size.
+func TestWhatCardsSay(t *testing.T) {
+	h, cards := everyCard(t)
+	for name, want := range map[string][]string{
+		"menu": {"agentglide", "/tmp  │", "│ ● Claude Code        │", "│ you are here         │", "━─────────   7% left │", "┃ ● Antigravity        ┃", "┃ needs you            ┃", "50% left ┃", "│ ● Codex", "│ back on ",
+			"Improve a prompt    Auto mode off    Settings", "← → ↑ ↓ move   enter choose   m model   esc close"},
+		"start":                 {"Start something new", "7% left", "Improve a prompt    Auto mode off", "Settings", "esc quit"},
+		"menu, helper":          {"│ helps Claude Code    │", "Working for Claude Code\n", "●  tests for the cart   Codex, GPT-6.2-Sol", "✓●○  1:", "Summary"},
+		"menu, advice":          {"Suggested now", "▌ ●  Continue in Codex        Claude Code has 7% left", "●  Improve what you typed   “make the shop search better”"},
+		"menu, changes":         {"▌ ●  Continue in Codex   Claude Code has 7% left", "●  Check the changes   in 3 files, by Codex"},
+		"what, auto":            {"What should Codex do?", "Auto mode: Claude Code goes on when it is done.", "●━", "▸○", "paused, stays open", "has your work", "▌ Continue my work", "it takes over, Claude Code is paused"},
+		"auto mode":             {"Auto mode  ", "●── off", "Tools", "● Claude Code   ● Codex   ● Antigravity", "Now\n", "“Add a checkout page”", "└ ●  tests for the cart", "Kinds of work in this project", "enter to change", "●  tests", "●  page styles", "●  docs", "Anything else   goes by what your tool says"},
+		"menu, one kept":        {"│ for you only         │", "● Codex"},
+		"auto mode, one kept":   {"● Claude Code   ○ Codex   ● Antigravity"},
+		"tools":                 {"Which tools may agentglide use by itself?", "One that is off gets work only when you choose it", "▌ ●  Claude Code   7% left", "●  Codex         80% left", "━━● on"},
+		"tools, one kept":       {"●  Codex         only when you choose it", "●── off", "enter change   esc back"},
+		"who does it, one kept": {"Always Codex", "only when you choose it"},
+		"who does it":           {"Who does “page styles”?", "agentglide chooses", "✓", "Always Claude Code", "Always Codex", "Always Antigravity", "Nobody else"},
+		"summary":               {"Since ", "time and limit used", "●  Claude Code   ", "━", "What was done, the newest first", "Add a checkout page", "at work", "Draw the empty cart   Gemini Neon", "Plan it               stopped", "4%", " now ", "today", "7 days"},
+		"one of them":           {"Plan it", "Tool        Claude Code, Big 6", "For         Codex\n", "Limit used  4% of its 5-hour limit", "Changed     2 files"},
+		"settings":              {"Menu key", "ctrl + space", "Share project rules", "━━● on", "Sound", "●── off"},
+		"prompt":                {"Improve a prompt", "Another tool looks at your project", "○", "You", "in your words", "Codex", "makes it clear", "GPT-6.2-Sol", "Claude Code", "does it", "│ make the shop search better", "enter make it clear", "esc back"},
+		"prompt, at work":       {"Codex makes your prompt clear", "“make the shop search better”", "Antigravity", "checks it", "Go on working", "you hear when it is ready", "Stop it"},
+		"prompt, a long act":    {"makes it clear     checks it", "  looks at t…  Gemini Neon        Big 6"},
+		"prompt, asks":          {"Codex asks you", "1 of 2", "Should it also look into the descriptions?", "▌ Yes, names and descriptions   suggested", "Only names", "Something else", "in your own words", "your turn"},
+		"prompt, asks freely":   {"2 of 2", "Which one?", "▌ Write your answer"},
+		"prompt, ready": {"Your prompt is ready", "made it clear", "Goal         a search field", "Context      src/Shop.tsx has the list", "             - like Filter.tsx", "Done when    `npm test` passes",
+			"▌ ●  Send it to Claude Code", "it begins at once", "Change something", "Edit the text", "Throw it away", "esc later"},
+		"prompt, checked": {"checked it", "Antigravity has checked it and changed this:", "- The test file is tests/shop.test.ts", "- Said how an empty field behaves"},
+	} {
+		c := cards[name]
+		if c == nil {
+			t.Fatalf("there is no card %q", name)
+		}
+		lines, _ := c.draw(h.tty.theme, 100, 40)
+		var text []string
+		for _, l := range lines {
+			text = append(text, strings.TrimRight(strings.Trim(sgr.ReplaceAllString(l, ""), "│"), " ")+pick(strings.Contains(l, "│"), "  │", ""))
+		}
+		all := strings.Join(text, "\n")
+		for _, w := range want {
+			if !strings.Contains(strings.ReplaceAll(all, "  │\n", "\n"), w) && !strings.Contains(all, w) {
+				t.Errorf("%s: missing %q in:\n%s", name, w, all)
+			}
+		}
+	}
+}
+
+// A window can become smaller than anything that is shown in it.
+func TestCardsInATinyWindow(t *testing.T) {
+	h, cards := everyCard(t)
+	asks := &child{tool: codex, vt: newVT(100, 39), steady: "blocked", started: time.Now()}
+	asks.vt.write([]byte("I need this file.\r\n\r\nMay I read it? (y/n)"), nil)
+	h.glance(asks)
+	cards["question"] = h.card
+	for h.tty.cols = 1; h.tty.cols < 130; h.tty.cols += pick(h.tty.cols < 24, 3, 21) {
+		for h.tty.rows = 1; h.tty.rows < 13; h.tty.rows++ {
+			h.front.vt.resize(h.tty.cols, h.tty.room())
+			for _, c := range cards {
+				h.card, h.tty.over = c, nil
+				if h.draw(); len(h.tty.over) > h.tty.rows {
+					t.Fatalf("%d lines in a window of %d", len(h.tty.over), h.tty.rows)
+				}
+			}
+			h.shut()
+			h.output(h.front, []byte("text \x1b[5;9Hmore\r\n\r\n\r\n"))
+			h.tty.b.Reset()
+		}
+	}
 }
 
 // agentglide's name is written in colours that can be read on any ground.
@@ -812,8 +967,8 @@ func TestChoosingAModel(t *testing.T) {
 func TestToolThatIsNotInstalled(t *testing.T) {
 	installed(t)
 	h := openTool(t, antigravity, 100, 40)
-	if _, text, usable := h.remains(claude, ""); usable || text != "not installed" {
-		t.Errorf("%q %v", text, usable)
+	if _, _, why, usable := h.remains(claude); usable || why != "not installed" {
+		t.Errorf("%q %v", why, usable)
 	}
 	h.choose(claude)
 	lines, _ := h.card.draw(h.tty.theme, 100, 40)
@@ -897,10 +1052,13 @@ func TestWhatTheUserTypes(t *testing.T) {
 // When a limit has ended, the tool goes on, or agentglide says so.
 func TestLimitHasEnded(t *testing.T) {
 	installed(t, "codex")
-	for _, p := range []struct{ tell, draft, goes bool }{{false, false, true}, {true, false, false}, {false, true, false}} {
+	for _, p := range []struct{ tell, draft, kept, goes bool }{{goes: true}, {tell: true}, {draft: true}, {kept: true}} {
 		h := openTool(t, codex, 100, 40)
 		c := h.front
 		h.set.Tell, c.draft, c.state, c.steady = p.tell, p.draft, "error", "error"
+		if p.kept {
+			h.set.Spared = []string{"codex"}
+		}
 		c.refused = &Limit{At: time.Now().Add(-10 * time.Second).UnixMilli()}
 		h.limit(c) // and nobody is there to choose
 		h.watch(c)
@@ -979,7 +1137,7 @@ func TestTypingWhenACardOpens(t *testing.T) {
 		}
 	}
 	h.input([]byte{0}) // they ask for the menu that has just opened
-	if h.freshen(); h.card != c || !strings.Contains(c.sub[0], "Only text that you have not sent is lost") {
+	if h.freshen(); h.card != c || !strings.Contains(c.sub[0], "Nothing is lost.") {
 		t.Errorf("the card is still there: %v, and says %q", h.card == c, c.sub)
 	}
 	c.opened = time.Now().Add(-time.Second)
@@ -1188,5 +1346,19 @@ func TestToolsScreenAndTheLineUnderIt(t *testing.T) {
 				sync(p)
 			}
 		}
+	}
+}
+
+// What a tool reports after the run has ended does not bring the run's folder back.
+func TestReportAfterTheEnd(t *testing.T) {
+	run := t.TempDir() + "/runs/" + runName + "123"
+	saveSession(run, claude, SessionRef{"1", "/x"})
+	if exists(run) {
+		t.Error("the folder is there again")
+	}
+	os.MkdirAll(run, 0o700)
+	saveSession(run, claude, SessionRef{"1", "/x"})
+	if !exists(sessionPath(run, claude)) {
+		t.Error("nothing is written during the run")
 	}
 }

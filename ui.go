@@ -193,6 +193,15 @@ func short(s string, limit int) string {
 	return strings.TrimRight(cut, " ,.;:(") + "…"
 }
 
+// headline names a request by how it begins, or by the user's own words if a tool has
+// made it clearer.
+func headline(s string, limit int) string {
+	if m := ownWords.FindStringSubmatch(s); m != nil {
+		s = m[1]
+	}
+	return short(Redact(clean(pasteMark.ReplaceAllString(s, " "))), limit)
+}
+
 // clip shortens s to limit characters, marking the cut.
 func clip(s string, limit int) string {
 	r := []rune(strings.TrimSpace(s))

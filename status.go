@@ -18,7 +18,7 @@ import (
 // agentglide can keep it.
 func ownStatusLine(t *Tool, project string) string {
 	files := []string{filepath.Join(agyConfig(), "settings.json")}
-	if t == claude {
+	if t.real() == claude {
 		files = []string{filepath.Join(claudeConfig(), "settings.json")}
 		if project != "" {
 			files = append([]string{filepath.Join(project, ".claude", "settings.local.json"), filepath.Join(project, ".claude", "settings.json")}, files...)
@@ -66,7 +66,7 @@ type statusInput struct {
 
 func (in statusInput) usage(t *Tool) Usage {
 	u := Usage{Updated: time.Now().Unix()}
-	if t == claude {
+	if t.real() == claude {
 		for _, w := range []struct{ key, name string }{{"five_hour", "5h"}, {"seven_day", "week"}} {
 			if r, has := in.RateLimits[w.key]; has {
 				u.Windows = append(u.Windows, Window{Name: w.name, Used: r.Used, ResetsAt: int64(r.ResetsAt)})
@@ -110,7 +110,7 @@ func runStatus(t *Tool, run string) {
 	id, _, _ := strings.Cut(in.Model.ID, "[") // such as "[1m]", for its longer memory
 	noteModel(run, t, inUse{use{strings.TrimSuffix(id, "-"+effort), effort}, in.Model.Name})
 	u := reported(run, t, in.usage(t))
-	if t == antigravity && (in.State == "idle" || in.State == "error") && in.SessionID != "" {
+	if t.real() == antigravity && (in.State == "idle" || in.State == "error") && in.SessionID != "" {
 		noteRefusal(run, t, in.Transcript, u)
 	}
 }

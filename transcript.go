@@ -24,7 +24,8 @@ type Session struct {
 	Files     []string // files the model edited
 	Failures  []string // commands and edits that failed or were declined
 	Steps     []Step
-	Actions   []string // tool calls made since the last message, oldest first
+	Actions   []string          // tool calls made since the last message, oldest first
+	Spent     map[string]tokens // for each model
 
 	// Cut is when the last request was left without a full answer. Refused says
 	// the file itself gives a usage limit as the reason.
@@ -34,10 +35,33 @@ type Session struct {
 
 type Step struct{ Title, Status string }
 
+// tokens are what a model has read and written. Old is what it had read before, which
+// costs little.
+type tokens struct{ In, Old, Out int }
+
+func (a tokens) plus(b tokens, times int) tokens {
+	return tokens{a.In + b.In*times, a.Old + b.Old*times, a.Out + b.Out*times}
+}
+
+func (s *Session) spend(model string, n tokens, times int) {
+	if s.Spent == nil {
+		s.Spent = map[string]tokens{}
+	}
+	s.Spent[model] = s.Spent[model].plus(n, times)
+}
+
 func (s *Session) Empty() bool { return len(s.User) == 0 && len(s.Assistant) == 0 }
+
+// Claude Code marks a long text that was pasted. Where that is the whole message, it is
+// a request like any other. Next to what somebody has typed the marks stay: they tell the
+// next tool that these words can be from somewhere else.
+var pasteMark, pasteOnly = regexp.MustCompile(`</?pasted_content\b[^>]*>`), regexp.MustCompile(`(?s)^\s*<pasted_content\b[^>]*>(.*)</pasted_content\b[^>]*>\s*$`)
 
 // ask records what the person said.
 func (s *Session) ask(t string) {
+	if m := pasteOnly.FindStringSubmatch(t); m != nil && !pasteMark.MatchString(m[1]) {
+		t = m[1]
+	}
 	if t = strings.TrimSpace(t); t != "" {
 		s.User = append(s.User, t)
 	}
@@ -178,8 +202,9 @@ func blocks(raw json.RawMessage) (b []claudeBlock) {
 func parseClaude(s *Session, r io.Reader, when period) error {
 	type call struct{ name, detail, action string }
 	calls := map[string]call{}
-	var open []string           // ids of calls without a result
-	queued := map[string]bool{} // typed while Claude was working, and not seen as a message yet
+	var open []string              // ids of calls without a result
+	queued := map[string]bool{}    // typed while Claude was working, and not seen as a message yet
+	counted := map[string]tokens{} // an answer has a line for each of its parts, all with the same numbers
 	var tasks []Step
 	err := eachLine(r, func(b []byte) {
 		var l struct {
@@ -198,8 +223,15 @@ func parseClaude(s *Session, r io.Reader, when period) error {
 				Kind string `json:"kind"`
 			} `json:"origin"`
 			Message struct {
+				ID      string          `json:"id"`
 				Model   string          `json:"model"`
 				Content json.RawMessage `json:"content"`
+				Usage   struct {
+					In    int `json:"input_tokens"`
+					Kept  int `json:"cache_creation_input_tokens"`
+					Again int `json:"cache_read_input_tokens"`
+					Out   int `json:"output_tokens"`
+				} `json:"usage"`
 			} `json:"message"`
 		}
 		if json.Unmarshal(b, &l) != nil {
@@ -207,6 +239,11 @@ func parseClaude(s *Session, r io.Reader, when period) error {
 		}
 		if l.Type == "ai-title" {
 			s.Title = l.Title
+		}
+		if u := l.Message.Usage; u.Out > 0 && l.Message.ID != "" && when.has(l.Timestamp) {
+			s.spend(l.Message.Model, counted[l.Message.ID], -1)
+			counted[l.Message.ID] = tokens{u.In + u.Kept, u.Again, u.Out}
+			s.spend(l.Message.Model, counted[l.Message.ID], 1)
 		}
 		if l.IsSidechain || l.IsMeta || !when.has(l.Timestamp) {
 			return
@@ -295,6 +332,8 @@ func parseClaude(s *Session, r io.Reader, when period) error {
 					case from.name == "AskUserQuestion" && !c.IsError:
 						s.ask("(answering a question) " + body)
 					case strings.HasPrefix(body, "[Tool call interrupted"): // by an earlier switch
+					case c.IsError && strings.Contains(body, "stopped while running"): // with esc, as when it is paused
+						s.cutOff(from.action)
 					case c.IsError && strings.Contains(body, "doesn't want to proceed"):
 						s.failed("The user declined: " + from.name + " " + oneLine(from.detail, 160))
 					case c.IsError:
@@ -363,15 +402,21 @@ func parseAntigravity(s *Session, r io.Reader, when period) error {
 	var queue []call // calls whose results have not been seen yet
 	err := eachLine(r, func(b []byte) {
 		var l struct {
-			Source, Type, Status, Error, Content string
-			CreatedAt                            time.Time `json:"created_at"`
-			ToolCalls                            []struct {
+			Source, Type, Status, Error, Content, Model string
+			CreatedAt                                   time.Time `json:"created_at"`
+			In                                          int       `json:"input_tokens"`
+			Again                                       int       `json:"cache_read_tokens"`
+			Out                                         int       `json:"output_tokens"`
+			ToolCalls                                   []struct {
 				Name string
 				Args map[string]json.RawMessage
 			} `json:"tool_calls"`
 		}
 		if json.Unmarshal(b, &l) != nil || !when.has(l.CreatedAt) {
 			return
+		}
+		if l.Out > 0 {
+			s.spend(l.Model, tokens{l.In, l.Again, l.Out}, 1)
 		}
 		switch l.Type {
 		case "USER_INPUT":
@@ -449,9 +494,14 @@ func parseCodex(s *Session, r io.Reader, when period) error {
 			Timestamp time.Time
 			Type      string
 			Payload   struct {
-				Type, Message, Name, Arguments string
-				Output                         json.RawMessage
-				Item                           struct {
+				Type, Message, Name, Arguments, Model string
+				Output                                json.RawMessage
+				Usage                                 struct {
+					In    int `json:"input_tokens"`
+					Again int `json:"cached_input_tokens"`
+					Out   int `json:"output_tokens"`
+				}
+				Item struct {
 					Type, Status, Query string
 					Content             []part
 					Command             []string
@@ -530,6 +580,9 @@ func parseCodex(s *Session, r io.Reader, when period) error {
 		default:
 			if l.Type == "compacted" && p.Message != "" {
 				s.Summary = p.Message
+			}
+			if l.Type == "token_usage_record" {
+				s.spend(p.Model, tokens{p.Usage.In - p.Usage.Again, p.Usage.Again, p.Usage.Out}, 1)
 			}
 		}
 	})

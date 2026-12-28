@@ -50,7 +50,9 @@ type choice struct {
 // efforts are the levels as the tools name them, the lowest first.
 var efforts = []string{"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"}
 
-func offerPath(t *Tool) string { return filepath.Join(appHome(), "models-"+t.ID+".json") }
+func offerPath(t *Tool) string {
+	return filepath.Join(appHome(), "models-"+t.real().ID+".json")
+}
 
 func loadOffer(t *Tool) (o offer) { readJSON(offerPath(t), &o); return o }
 
@@ -278,7 +280,7 @@ func (h *Host) chosen(t *Tool) (u use, ok bool) {
 func (h *Host) uses(t *Tool) (m model, effort string, ok bool) {
 	o := loadOffer(t)
 	var now inUse
-	if h.kid(t) != nil && readJSON(inUsePath(h.run, t), &now) {
+	if slices.ContainsFunc(h.kids, func(c *child) bool { return c.tool == t && !c.login }) && readJSON(inUsePath(h.run, t), &now) { // also while it closes
 		if m, ok = o.find(now.Model); !ok {
 			m.ID, m.Name = now.Model, now.Name
 		}
@@ -303,13 +305,13 @@ func (h *Host) with(t *Tool) string {
 func (h *Host) modelLeft(t *Tool, m model) string {
 	now, u := time.Now().Unix(), h.usage(t)
 	for _, w := range u.live(now) {
-		if w.Group == "" || t == antigravity && agyGroup(m.ID) != w.Group || t != antigravity && !strings.HasPrefix(m.Name, w.Group) {
+		if w.Group == "" || t.real() == antigravity && agyGroup(m.ID) != w.Group || t.real() != antigravity && !strings.HasPrefix(m.Name, w.Group) {
 			continue
 		}
 		if until := u.fullUntil(w.Group, now); until > 0 {
 			return "back " + at(until)
 		}
-		if w, ok := u.worst(w.Group, now); ok && t == antigravity {
+		if w, ok := u.worst(w.Group, now); ok && t.real() == antigravity {
 			return fmt.Sprintf("%.0f%%", 100-w.Used)
 		}
 	}
@@ -418,6 +420,7 @@ func (h *Host) reopen(c *child, then func()) {
 				h.failed(t, err.Error())
 				return
 			}
+			n.paused, n.heir, n.back, n.cut = c.paused, c.heir, c.back, c.cut
 			if n.visited = c.visited; front {
 				h.visit(n)
 			} else {

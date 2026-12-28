@@ -154,37 +154,61 @@ func (s *screen) send(keys string)    { s.pty.WriteString(keys) }
 
 const menuKey = "\x00"
 
-var chosen = regexp.MustCompile(`▌(?: [●◷])?\s+(.+?)(?:  |│)`)
+// chosen is where the cursor of a card is: on a box, on a line, or on words between
+// others.
+var chosen = regexp.MustCompile(`┃ ● (.+?)\s+┃|▌(?: [├└])?(?: ?[●◷✓✦])?\s*(.+?)(?:  |│)`)
 
-// pick moves the cursor of a card to an answer and chooses it.
-func (s *screen) pick(label string) {
+func (s *screen) at() string {
+	if m := chosen.FindStringSubmatch(s.text()); m != nil {
+		return m[1] + m[2]
+	}
+	return ""
+}
+
+// to moves the cursor of a card to an answer.
+func (s *screen) to(label string) {
 	s.t.Helper()
 	s.see(label)
 	time.Sleep(450 * time.Millisecond) // agentglide may just have moved the cursor
-	at := func(text string) string {
-		if m := chosen.FindStringSubmatch(text); m != nil {
-			return m[1]
-		}
-		return ""
-	}
-	for range 12 {
-		was := at(s.text())
-		if was == label {
-			s.send("\r")
+	for range 20 {
+		was := s.at()
+		if was == label || strings.HasPrefix(was, label+" ") {
 			return
 		}
-		s.send("\x1b[B")
-		s.until("the cursor stays at "+strconv.Quote(was), func(text string) bool { return at(text) != was && at(text) != "" })
+		s.send("\t")
+		s.until("the cursor stays at "+strconv.Quote(was), func(string) bool { now := s.at(); return now != was && now != "" })
 	}
 	s.t.Fatalf("cannot choose %q; this is on the screen:\n%s", label, s.text())
 }
+
+// pick chooses it.
+func (s *screen) pick(label string) {
+	s.t.Helper()
+	s.to(label)
+	s.send("\r")
+}
+
+const inMenu = "Auto mode o" // whether it is on or off, only the menu says so
 
 // menu opens the menu and chooses a tool in it.
 func (s *screen) menu(tool string) {
 	s.t.Helper()
 	s.send(menuKey)
-	s.see("Choose a tool")
+	s.see(inMenu)
 	s.pick(tool)
+}
+
+// auto turns auto mode on or off in the menu.
+func (s *screen) auto(on bool) {
+	s.t.Helper()
+	s.menu("Auto mode")
+	s.see("Anything else", pick(on, "●── off", "━━● on"))
+	s.pick("Auto mode")
+	s.see(pick(on, "━━● on", "●── off"))
+	s.send("\x1b")
+	s.see(inMenu + pick(on, "n", "ff"))
+	s.send("\x1b")
+	s.gone(inMenu)
 }
 
 func (s *screen) jump() { s.send(menuKey); time.Sleep(80 * time.Millisecond); s.send(menuKey) }
@@ -201,6 +225,15 @@ func (s *screen) call(tool string, n int) string {
 		if time.Now().After(end) {
 			s.t.Fatalf("%s was opened only %d times", tool, len(calls)-1)
 		}
+	}
+}
+
+// opened checks how many times the tool was opened: once when it was only paused.
+func (s *screen) opened(tool string, want int) {
+	s.t.Helper()
+	data, _ := os.ReadFile(s.home + "/" + tool + ".args")
+	if n := strings.Count(string(data), "\n----\n"); n != want {
+		s.t.Errorf("%s was opened %d times, want %d", tool, n, want)
 	}
 }
 
@@ -284,14 +317,15 @@ func TestLimitThenBack(t *testing.T) {
 	s.send("\x1b[32;5u")
 	s.see("is back", "you are here")
 	s.pick("Claude Code")
-	s.see("What should Claude Code do?", "it takes over from Antigravity", "it looks for mistakes, you stay here", "it opens, you tell it what to do")
+	s.see("Claude Code is paused", "Its limit has ended. Antigravity has your work.", "it takes over, Antigravity is paused", "it looks for mistakes, you stay here", "Antigravity goes on with your work")
 	s.send("p")
 	s.see("What it gets", "You are back. Antigravity went on with this", "extra.txt |")
 	s.send("\x1b")
 	s.pick("Continue my work")
-	s.see("claude did: the rest of the work")
-	back := s.call("claude", 1)
-	has(t, back, "--resume\nclaude-", "You are back. Antigravity went on with this while you were away.")
+	s.see("claude READY", "claude refused: now add tests", "claude did: the rest of the work", "Antigravity is paused") // the same session
+	s.opened("claude", 1)
+	back := s.session(claude)
+	has(t, back, "You are back. Antigravity went on with this while you were away.")
 	has(t, s.letter(back), "agy did: make extra.txt", "- make extra.txt", "extra.txt |")
 	lacks(t, s.letter(back), "build the importer")
 	diff := regexp.MustCompile("`(git diff [0-9a-f]+ [0-9a-f]+)`").FindStringSubmatch(s.letter(back))
@@ -301,9 +335,11 @@ func TestLimitThenBack(t *testing.T) {
 	out, _ := exec.Command("sh", "-c", "cd '"+s.dir+"' && "+diff[1]).Output()
 	has(t, string(out), "+by agy")
 	s.send("quit\r")
+	s.see("Claude Code has closed", "Antigravity is still open.", "Antigravity goes on from here", "it is not told what has changed", "your conversations are kept")
+	time.Sleep(settled)
+	s.pick("Close agentglide")
 	s.exit(7)
-	// Antigravity's conversation stays there, as when it runs alone.
-	has(t, s.text(), "agy READY\n", "agy did: make extra.txt\nagy ENDED BY SIGNAL\nclaude ENDED BY YOU\nTo carry on later, in any of your tools: agentglide")
+	has(t, s.text(), "claude ENDED BY YOU\nTo carry on later, in any of your tools: agentglide")
 }
 
 // The tool's limits are being read when it refuses to go on. That answer is from
@@ -383,7 +419,7 @@ func TestCheckAndBringTheAnswer(t *testing.T) {
 	s.see("Codex is done", "ctrl + space + space to look")
 	s.send("\x1b[32;5u\x1b[32;5:3u\x1b[32;5u") // both presses at once
 	s.see("codex did: the check, two mistakes", "GPT-X high", "Claude Code is open", "ctrl + space + space to go back")
-	s.hasnt("claude READY", "claude KNOWS", "Choose a tool")
+	s.hasnt("claude READY", "claude KNOWS", inMenu)
 	s.send("is the second one real?\r")
 	s.see("codex did: is the second one real?")
 	s.menu("Claude Code")
@@ -523,10 +559,19 @@ func TestTaskThatNeedsTheUser(t *testing.T) {
 	s.hasnt("agy ASKS")
 	s.send(menuKey)
 	s.see("needs you")
-	s.send(menuKey) // the second press jumps from the menu
-	s.see("agy ASKS: may I?")
+	s.send(menuKey)                                                                                          // the second press answers it from the menu
+	s.see("Antigravity asks  calm the settings page", "agy ASKS: may I?", "claude did: add a discount code") // over the tool that they are in
+	s.send("\x1b")                                                                                           // later
+	s.gone("agy ASKS")
+	s.see("Antigravity needs you")
+	s.send("\x1b[<0;60;40M\x1b[<0;60;40m") // the mouse on the line at the bottom
+	s.see("Antigravity asks", "agy ASKS: may I?")
 	s.send("y")
 	s.see("agy did: calm the settings page")
+	s.gone("Antigravity asks")
+	s.see("claude did: add a discount code", "Antigravity is done")
+	s.jump()
+	s.see("agy READY", "agy did: calm the settings page")
 	s.menu("Claude Code")
 	s.pick("Bring Antigravity's answer")
 	s.see("claude did: read the answer")
@@ -605,10 +650,14 @@ func TestTextThatIsNotSent(t *testing.T) {
 	s.send("not finished")
 	time.Sleep(50 * time.Millisecond)
 	s.menu("Antigravity")
-	s.see("Text that you have not sent in Claude Code is lost if Antigravity continues.")
 	s.pick("Continue my work")
 	s.see("agy did: the rest of the work")
 	has(t, s.letter(s.call("agy", 0)), "Original request\nmake a.txt", "- also translate the footer")
+	s.menu("Claude Code") // it is still there after a pause
+	s.pick("Just go there")
+	s.see("claude did: ", "agentglide  paused")
+	s.send(" yet\r")
+	s.see("claude did: not finished yet", "usage left")
 }
 
 // A tool that is busy does not read what is typed. agentglide goes on, and closes.
@@ -627,7 +676,7 @@ func TestToolThatDoesNotRead(t *testing.T) {
 		s.jump()
 		s.see("claude did: make a.txt")
 	}
-	s.set("claude", "slow", "1")
+	s.set("claude", "slow", "stuck")
 	s.send("think\r")
 	time.Sleep(300 * time.Millisecond)
 	go s.send(strings.Repeat("\x1b[<64;10;10M", 2000) + pasteStart + strings.Repeat("a long line\r", 30000) + pasteEnd)
@@ -678,6 +727,167 @@ func TestToolThatHasClosed(t *testing.T) {
 	s.see("codex did: still here")
 }
 
+// Whoever hands work on keeps the session: it stops what it does and stays open. So a
+// wrong choice in the menu costs nothing.
+func TestPauseAndGoBack(t *testing.T) {
+	t.Parallel()
+	s := place(t).start(nil, "claude")
+	s.see("claude READY")
+	s.send("make a.txt\r")
+	s.see("claude did: make a.txt")
+	s.set("claude", "slow", "1")
+	s.send("make b.txt\r")
+	time.Sleep(300 * time.Millisecond)
+	s.set("codex", "slow", "1")
+	s.menu("Codex")
+	s.see("it takes over, Claude Code is paused", "something new, Claude Code goes on")
+	s.pick("Continue my work")
+	s.see("codex READY", "Claude Code is paused", "ctrl + space + space to go back")
+	if pressed := read(t, s.home+"/claude.pressed"); pressed != "\"\\x1b\"\n" {
+		t.Errorf("Claude Code got %s", pressed)
+	}
+	letter := s.letter(s.call("codex", 0))
+	has(t, letter, "Original request\nmake a.txt", "- make b.txt")
+	lacks(t, letter, "interrupted")
+	s.unset("claude", "slow")
+	s.jump()
+	s.see("Claude Code is paused", "Codex has your work.")
+	s.send("\x1b") // not yet
+	s.see("codex READY")
+	s.gone("Codex has your work.")
+	s.jump()
+	s.pick("Continue my work")
+	s.see("claude did: make a.txt", "claude STOPPED: make b.txt", "claude did: Go on.", "Codex is paused")
+	has(t, read(t, s.home+"/codex.pressed"), `"\x1b"`)
+	s.unset("codex", "slow")
+	s.send("make c.txt\r")
+	s.see("claude did: make c.txt", "Codex is paused")
+	s.menu("Codex")
+	s.pick("Continue my work")
+	s.see("codex STOPPED", "codex did: the rest of the work", "Claude Code is paused")
+	has(t, s.session(codex), "You are back. Claude Code went on with this")
+	s.opened("claude", 1)
+	s.opened("codex", 1)
+
+	// Only looking changes nothing. Who types there goes on in it.
+	s.menu("Claude Code")
+	s.pick("Just go there")
+	s.see("claude did: make c.txt", "agentglide  paused", "Codex is open", "to go back")
+	s.jump()
+	s.see("codex did: the rest of the work", "Claude Code is paused")
+	s.menu("Claude Code")
+	s.pick("Just go there")
+	s.see("agentglide  paused")
+	s.menu("Claude Code")
+	s.see("Claude Code is paused", "it takes over, Codex is paused", "Just stay here")
+	s.send("\x1b")
+	s.see(inMenu)
+	s.send("\x1b")
+	s.gone(inMenu)
+	s.send("make d.txt\r")
+	s.see("claude did: make d.txt", "agentglide  100% usage left", "Codex is open")
+}
+
+// The other tool was chosen by mistake: the first one goes on where it was.
+func TestTheWrongChoice(t *testing.T) {
+	t.Parallel()
+	s := place(t).start(nil, "claude")
+	s.see("claude READY")
+	s.send("plan it\r")
+	s.see("claude did: plan it")
+	s.set("claude", "slow", "1")
+	s.set("codex", "slow", "1")
+	s.send("make a.txt\r")
+	time.Sleep(300 * time.Millisecond)
+	s.menu("Codex")
+	s.pick("Continue my work")
+	s.see("codex READY", "Claude Code is paused")
+	s.unset("claude", "slow")
+	s.jump()
+	s.pick("Continue my work")
+	s.see("claude STOPPED: make a.txt", "claude did: Go on.", "Codex is paused")
+	s.opened("claude", 1)
+}
+
+// A paused tool that begins again by itself is stopped again.
+func TestPausedToolThatWakesUp(t *testing.T) {
+	t.Parallel()
+	s := place(t).start(nil, "claude")
+	s.see("claude READY")
+	s.send("make a.txt\r")
+	s.see("claude did: make a.txt")
+	s.menu("Codex")
+	s.pick("Continue my work")
+	s.see("codex did: the rest of the work")
+	if exists(s.home + "/claude.pressed") {
+		t.Error("a key was pressed in a tool that did nothing")
+	}
+	s.set("claude", "slow", "1")
+	s.set("claude", "wakes", "make b.txt")
+	s.until("it was not stopped", func(string) bool { return exists(s.home + "/claude.pressed") })
+	s.see("Claude Code is paused", "codex READY")
+	s.unset("claude", "slow")
+	time.Sleep(time.Second)
+	if exists(s.dir + "/b.txt") {
+		t.Error("it went on")
+	}
+	s.menu("Claude Code")
+	s.pick("Check my changes") // that ends the pause as well
+	s.see("Claude Code is done")
+	s.jump()
+	s.see("claude did: the check")
+	s.opened("claude", 1)
+}
+
+// One that does not stop keeps the work, and both stay open.
+func TestToolThatDoesNotStop(t *testing.T) {
+	t.Parallel()
+	s := place(t).start(nil, "claude")
+	s.see("claude READY")
+	s.send("make a.txt\r")
+	s.see("claude did: make a.txt")
+	s.set("claude", "slow", "stubborn")
+	s.send("make b.txt\r")
+	time.Sleep(300 * time.Millisecond)
+	s.menu("Codex")
+	s.pick("Continue my work")
+	s.see("Claude Code does not stop", "nothing was handed over", "Stop it there first")
+	s.send("\x1b")
+	s.unset("claude", "slow")
+	s.see("claude did: make b.txt", "usage left")
+	s.opened("codex", 0)
+}
+
+// The tool that went on with the work closes. The one before it is still there.
+func TestCloseAfterAPause(t *testing.T) {
+	t.Parallel()
+	for _, answer := range []string{"Continue my work", "Just go there"} {
+		s := place(t).start(nil, "claude")
+		s.see("claude READY")
+		s.send("make a.txt\r")
+		s.see("claude did: make a.txt")
+		s.menu("Codex")
+		s.pick("Continue my work")
+		s.see("codex did: the rest of the work")
+		s.send("make b.txt\r")
+		s.see("codex did: make b.txt")
+		for range 4 { // two are enough to close it
+			s.send("\x03")
+			time.Sleep(100 * time.Millisecond)
+		}
+		s.see("Codex has closed", "Claude Code is still open.")
+		time.Sleep(settled)
+		s.pick(answer)
+		if answer == "Continue my work" {
+			s.see("claude did: the rest of the work")
+			has(t, s.letter(s.session(claude)), "- make b.txt")
+		}
+		s.send("make c.txt\r")
+		s.see("claude did: make c.txt", "agentglide  100% usage left", "ctrl + space menu")
+		s.opened("claude", 1)
+	}
+}
+
 func TestThreeToolsInARow(t *testing.T) {
 	t.Parallel()
 	s := place(t).start(nil, "agy")
@@ -707,16 +917,19 @@ func TestThreeToolsInARow(t *testing.T) {
 	s.see("Codex has reached its limit")
 	time.Sleep(settled)
 	s.pick("Continue in Claude Code")
-	s.see("claude did: the rest of the work")
-	back := s.call("claude", 1)
-	has(t, back, "You are back. Codex went on with this")
+	s.until("it was not told", func(string) bool { return strings.Contains(s.session(claude), "You are back. Codex went on with this") })
+	s.see("claude did: make parser.txt", "Codex is paused")
+	s.opened("claude", 1)
+	back := s.session(claude)
 	has(t, s.letter(back), "- and the docs")
 	lacks(t, s.letter(back), "plan the parser", "make parser.txt")
 	s.menu("Antigravity")
 	s.pick("Continue my work")
-	s.see("agy did: the rest of the work")
-	last := s.call("agy", 1)
-	has(t, last, "--conversation\nagy-", "Claude Code, then Codex, then Claude Code went on with this")
+	s.until("it was not told", func(string) bool {
+		return strings.Contains(s.session(antigravity), "Claude Code, then Codex, then Claude Code went on with this")
+	})
+	s.opened("agy", 1)
+	last := s.session(antigravity)
 	has(t, s.letter(last), "- make parser.txt", "- and the docs", "parser.txt |")
 }
 
@@ -737,7 +950,7 @@ func TestStart(t *testing.T) {
 	log("old2", "fix the build", "", 3*time.Hour)
 	s.set("claude", "used", "100")
 	s.start(nil)
-	s.see("Continue “port it to Go”", "20 min ago", "Start something new", "usage left", "Older sessions", "Settings", "esc quit", "back at", "100%")
+	s.see("Continue “port it to Go”", "20 min ago", "Start something new", "% left", "Older sessions", "Settings", "esc quit", "back at", "100%")
 	s.pick("Older sessions")
 	s.see("fix the build", "3 h ago")
 	s.hasnt("port it to Go")
@@ -750,13 +963,14 @@ func TestStart(t *testing.T) {
 	s.menu("Settings")
 	s.pick("Menu key")
 	s.see("ctrl + ]")
-	s.pick("When a limit ends")
-	s.see("tell me")
+	s.pick("Go on after a limit")
+	off := regexp.MustCompile(`Go on after a limit .*●── off`)
+	s.until("it still goes on after a limit", off.MatchString)
 	has(t, read(t, s.home+"/.agentglide/settings.json"), `"key":"ctrl + ]"`, `"tell":true`)
 	s.send("\x1d") // the new key goes back, and closes
-	s.see("Choose a tool", "ctrl + ] menu")
+	s.see(inMenu, "ctrl + ] menu")
 	s.send("\x1d")
-	s.gone("Choose a tool")
+	s.gone(inMenu)
 }
 
 func TestWelcome(t *testing.T) {
@@ -773,7 +987,7 @@ func TestWelcome(t *testing.T) {
 	s.send("hello\r")
 	s.see("claude did: ")
 	s.send("\x07")
-	s.see("Choose a tool")
+	s.see(inMenu)
 }
 
 func TestStayAndTypeOn(t *testing.T) {
@@ -787,10 +1001,10 @@ func TestStayAndTypeOn(t *testing.T) {
 	s.send(" finished\x1b[122;5u yet\r")
 	s.see("claude did: not finished yet\n")
 	s.send(menuKey)
-	s.see("Choose a tool")
+	s.see(inMenu)
 	s.send(pasteStart + "1\r1\r" + pasteEnd) // pasted text is not a choice
 	s.send("\x1b")
-	s.gone("Choose a tool")
+	s.gone(inMenu)
 	s.send("still here\r")
 	s.see("claude did: still here")
 	big := strings.Repeat("x", 3000)
@@ -840,9 +1054,9 @@ func TestToolOnTheMainScreen(t *testing.T) {
 	s.see("agy did: line 60")
 	n = 60
 	s.send(menuKey)
-	s.see("Choose a tool")
+	s.see(inMenu)
 	s.send("\x1b")
-	s.gone("Choose a tool")
+	s.gone(inMenu)
 	more(5)
 	s.send("quit\r")
 	s.see("claude READY")
@@ -859,7 +1073,7 @@ func TestToolOnTheMainScreen(t *testing.T) {
 			at += j
 		}
 	}
-	lacks(t, text, "Choose a tool", "ctrl + space")
+	lacks(t, text, inMenu, "ctrl + space")
 }
 
 func TestModels(t *testing.T) {
@@ -869,7 +1083,7 @@ func TestModels(t *testing.T) {
 	s.send("make cart.py\r")
 	s.see("claude did: make cart.py")
 	s.send(menuKey)
-	s.see("Choose a tool", "GPT-X · high", "m model")
+	s.see(inMenu, "GPT-X · high", "m model")
 	s.pick("Codex")
 	s.see("What should Codex do?", "GPT-X · high effort")
 	s.pick("Model")
@@ -911,7 +1125,7 @@ func TestModels(t *testing.T) {
 	s.see("Codex is open", "GPT-X · high effort")
 	has(t, s.call("codex", 2), "-m\ngpt-x\n-c\nmodel_reasoning_effort=\"high\"", "\nresume\ncodex-")
 	s.send("\x1b")
-	s.see("Choose a tool")
+	s.see(inMenu)
 	s.send("\x1b")
 	s.until("the card did not close", func(text string) bool { return !strings.Contains(text, "╭──") })
 	// The one in view as well, with m.
@@ -920,17 +1134,22 @@ func TestModels(t *testing.T) {
 	time.Sleep(400 * time.Millisecond)
 	s.send(menuKey)
 	s.see("you are here")
-	time.Sleep(450 * time.Millisecond)
-	s.send("\x1b[A")
-	s.until("the cursor is not on Claude Code", func(text string) bool { return strings.Contains(text, "▌ ●  Claude Code") })
+	s.to("Claude Code")
 	s.send("m")
 	s.see("Claude Code is working", "You can change its model when it is done.")
 	s.unset("claude", "slow")
 	s.send("\x1b")
 	s.see("you are here", "claude did: think")
-	time.Sleep(400 * time.Millisecond)
-	s.send("m")
-	s.see("Model for Claude Code", "✓", "Big 6", "For complex work", "Small 6", "More models")
+	s.until("its model cannot be chosen", func(text string) bool {
+		if strings.Contains(text, "you are here") {
+			s.send("m")
+		} else if strings.Contains(text, "when it is done") { // it was not yet
+			s.send("\x1b")
+		}
+		time.Sleep(300 * time.Millisecond)
+		return strings.Contains(text, "Model for Claude Code")
+	})
+	s.see("✓", "Big 6", "For complex work", "Small 6", "More models")
 	s.hasnt("Big 5", "Default")
 	s.pick("More models")
 	s.see("Big 5", "The one before")
@@ -985,22 +1204,22 @@ func TestSwitchCommandOtherKeyAndSignal(t *testing.T) {
 	if out, err := c.CombinedOutput(); err != nil {
 		t.Fatalf("%v %s", err, out)
 	}
-	s.see("Choose a tool")
+	s.see(inMenu)
 	s.send("\x07")
-	s.gone("Choose a tool")
+	s.gone(inMenu)
 	s.send("back\r")
 	s.see("agy did: back")
 	s.pty.WriteString("\x1b[") // cut in two, as over a slow line
 	time.Sleep(20 * time.Millisecond)
 	s.pty.WriteString("103;5u")
-	s.see("Choose a tool")
+	s.see(inMenu)
 	pty.Setsize(s.pty, &pty.Winsize{Rows: 24, Cols: 80})
 	s.mu.Lock()
 	s.vt.resize(80, 24)
 	s.mu.Unlock()
 	s.see("esc close")
 	s.send("\x07")
-	s.gone("Choose a tool")
+	s.gone(inMenu)
 	s.see("ctrl + g menu")
 	s.cmd.Process.Signal(syscall.SIGTERM) // as when the tab is closed
 	<-s.done

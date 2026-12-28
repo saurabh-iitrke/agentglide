@@ -42,6 +42,29 @@ type Tool struct {
 	Open     func(prompt string) []string     // arguments for a new session
 	Resume   func(id, prompt string) []string // arguments for an earlier one
 	Latest   func(cwd string) []SessionRef    // the last few sessions in a folder, newest first
+
+	of *Tool // for a helper: the tool that it is open for a second time
+}
+
+// real is the tool itself. Its limits, its models and its sign-in are the same for a
+// helper.
+func (t *Tool) real() *Tool {
+	if t.of != nil {
+		return t.of
+	}
+	return t
+}
+
+// helpers are the same tools once more. In auto mode they do small work next to what
+// the user has open, each with a session and a model of its own.
+var helpers = map[*Tool]*Tool{}
+
+func init() {
+	for _, t := range tools {
+		h := *t
+		h.ID, h.Names, h.of = t.ID+"-helper", nil, t
+		helpers[t] = &h
+	}
 }
 
 const maybeOne = -1
@@ -49,6 +72,9 @@ const maybeOne = -1
 // setup is what a tool is opened with, besides its session.
 type setup struct {
 	self, run string
+	id        string // what the tool is called in the folder of this run
+	helper    bool   // it does a part of the work of another tool
+	reads     bool   // and changes no file for it
 	letters   string // the folder with agentglide's files for the tools
 	rules     string // the project's rules, if the tool does not read them by itself
 	note      string // what it should know from the start
@@ -96,6 +122,17 @@ func toolByName(name string) *Tool {
 	for _, t := range tools {
 		if slices.Contains(t.Names, name) {
 			return t
+		}
+	}
+	return nil
+}
+
+func toolByID(id string) *Tool {
+	for _, t := range tools {
+		if t.ID == id {
+			return t
+		} else if helpers[t].ID == id {
+			return helpers[t]
 		}
 	}
 	return nil
@@ -168,19 +205,25 @@ var claude = &Tool{
 	Once:  map[string]int{"-c": 0, "--continue": 0, "--fork-session": 0, "-r": maybeOne, "--resume": maybeOne, "--from-pr": maybeOne, "--session-id": 1},
 	Rules: []string{"CLAUDE.md", ".claude/CLAUDE.md", "AGENTS.md"},
 	Flags: func(s setup) []string {
-		status := callback(s.self, "_status", "claude", s.run)
+		status := callback(s.self, "_status", s.id, s.run)
 		status["refreshInterval"] = 30
-		hook := []object{callback(s.self, "_hook", "claude", s.run)}
+		hook := []object{callback(s.self, "_hook", s.id, s.run)}
 		set := object{"statusLine": status, "hooks": object{
 			"SessionStart": []object{{"hooks": hook}},
 			"StopFailure":  []object{{"matcher": "rate_limit", "hooks": hook}},
 			// Only to read, and only there. A folder added with --add-dir would bring a
 			// question at every start.
-		}, "permissions": object{"allow": []string{"Read(/" + s.letters + "/**)"}}}
-		if s.tell {
+		}, "permissions": object{"allow": []string{"Read(/" + s.letters + "/**)", "mcp__" + app}}}
+		if s.tell || s.helper {
 			set["autoContinueAtUsageLimit"] = false
 		}
-		args := []string{"--settings", encode(set)}
+		// First, because it takes all that follows it up to the next option.
+		args := []string{"--mcp-config", encode(object{"mcpServers": object{app: object{"command": s.self, "args": []string{"_tools", s.id, s.run}}}})}
+		if s.reads { // what it would have to ask for is refused
+			set["permissions"] = object{"allow": []string{"Read(/" + s.letters + "/**)", "WebSearch"}, "deny": []string{"Edit", "Write", "NotebookEdit"}}
+			args = []string{"--permission-mode", "dontAsk"}
+		}
+		args = append(args, "--settings", encode(set))
 		if said := s.said(); said != "" {
 			args = append(args, "--append-system-prompt", said)
 		}
@@ -204,7 +247,7 @@ var claude = &Tool{
 	},
 }
 
-const fewSessions = 5 // the newest can be one in which nothing was said
+const fewSessions = 20 // the newest can be ones in which nothing was said, or of helpers
 
 var antigravity = &Tool{
 	ID: "agy", Name: "Antigravity", Names: []string{"agy", "antigravity"},
@@ -217,11 +260,12 @@ var antigravity = &Tool{
 	Once:  map[string]int{"-c": 0, "--continue": 0, "-r": 1, "--resume": 1, "--conversation": 1, "-i": 1, "--prompt-interactive": 1},
 	Rules: []string{"GEMINI.md", "AGENTS.md"},
 	Flags: func(s setup) []string {
-		status := callback(s.self, "_status", "agy", s.run)
+		status := callback(s.self, "_status", s.id, s.run)
 		// Keep Antigravity's own line unless the user replaced it.
 		status["stack_with_default"] = true
 		var own struct {
-			StatusLine struct {
+			Permissions object
+			StatusLine  struct {
 				Command string `json:"command"`
 				Stack   bool   `json:"stack_with_default"`
 			} `json:"statusLine"`
@@ -229,9 +273,30 @@ var antigravity = &Tool{
 		if readJSON(filepath.Join(agyConfig(), "settings.json"), &own) && own.StatusLine.Command != "" {
 			status["stack_with_default"] = own.StatusLine.Stack
 		}
+		// Next to the user's own permissions, in case these take their place.
+		if own.Permissions == nil {
+			own.Permissions = object{}
+		}
+		add := func(list string, more ...any) {
+			had, _ := own.Permissions[list].([]any)
+			own.Permissions[list] = append(had, more...)
+		}
+		mine := func(verb string) string { return "command(" + shellQuote(s.self) + " " + verb + ")" }
+		switch {
+		case s.reads:
+			add("deny", "write_file(*)")
+		case s.helper:
+			add("allow", mine("ask"))
+		default: // to give work away in auto mode
+			add("allow", mine("share"), mine("answers"), mine("decide"))
+		}
+		set := object{"statusLine": status, "permissions": own.Permissions}
 		// With the shared server, work could go on after the window is closed,
 		// while the next tool is editing the same files.
-		args := []string{"--no-server", "--settings", encode(object{"statusLine": status}), "--add-dir", s.letters}
+		args := []string{"--no-server", "--settings", encode(set), "--add-dir", s.letters}
+		if !s.helper && exists(autoPath(s.run)) {
+			s.note = strings.TrimSpace(s.note + "\n\n" + shareNote(s.self, s.run))
+		}
 		if s.said() == "" {
 			return args
 		}
@@ -257,7 +322,12 @@ var antigravity = &Tool{
 			return nil
 		}
 		id := by[cwd]
-		return []SessionRef{{id, filepath.Join(agyConfig(), "brain", id, ".system_generated", "logs", "transcript.jsonl")}}
+		out := []SessionRef{{id, filepath.Join(agyConfig(), "brain", id, ".system_generated", "logs", "transcript.jsonl")}}
+		var kept map[string]SessionRef // from before a helper took the place
+		if readJSON(latestPath(), &kept); kept[cwd].ID != "" && kept[cwd].ID != id {
+			out = append(out, kept[cwd])
+		}
+		return out
 	},
 }
 
@@ -295,9 +365,12 @@ var codex = &Tool{
 			// The shared background server would keep working after the window
 			// is closed, while the next tool is editing the same files.
 			"--no-daemon",
-			"-c", "mcp_servers." + app + "={command=" + encode(s.self) + ",args=" + encode([]string{"_codex", s.run}) +
-				",env={" + strings.Join(env, ",") + "}}",
+			"-c", "mcp_servers." + app + "={command=" + encode(s.self) + ",args=" + encode([]string{"_tools", s.id, s.run}) +
+				",env={" + strings.Join(env, ",") + "},tool_timeout_sec=7200,default_tools_approval_mode=\"approve\"}",
 			"-c", "tui.status_line_provider={server=" + encode(app) + ",tool=" + encode(codexTool) + "}",
+		}
+		if s.reads {
+			args = append(args, "--sandbox", "read-only", "--ask-for-approval", "never")
 		}
 		own, _ := os.ReadFile(filepath.Join(codexConfig(), "config.toml"))
 		if name := filepath.Base(s.rules); s.rules != "" && !bytes.Contains(own, []byte("project_doc_fallback_filenames")) && filepath.Base(filepath.Dir(s.rules)) != ".claude" {

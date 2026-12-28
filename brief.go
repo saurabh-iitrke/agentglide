@@ -105,11 +105,11 @@ const askedFirst, askedLater = "Original request", "What the user said after tha
 
 // handOver writes what t needs to know to go on after these stretches of work.
 // now is the state of the files. A tool that worked on this before gets its own
-// session back, and only what happened since; one that is open stays in the
-// session it has.
-func handOver(legs []leg, now string, t *Tool, cwd string, isOpen bool, others []string) (m mail, resume string) {
+// session back, and only what happened since. elsewhere is whether it is open in
+// another one, where it knows nothing of this. promise is what else to tell it.
+func handOver(legs []leg, now string, t *Tool, cwd string, elsewhere bool, others []string, promise string) (m mail, resume string) {
 	i := lastLeg(legs, t)
-	if isOpen {
+	if elsewhere {
 		i = -1
 	}
 	s, from := gather(legs, i+1)
@@ -120,7 +120,7 @@ func handOver(legs []leg, now string, t *Tool, cwd string, isOpen bool, others [
 		_, them, _ := cutLast(from, ", then ")
 		m.file = letter(cwd, "work", Brief(s, from, cwd, others, true))
 		m.text = fmt.Sprintf("Carry on from %s: %s\n\nRead `%s` first. It says what I asked for, what is done and what comes next. "+
-			"Then check the files as they are now and do the next step.", them, titled(s), m.file)
+			"Then check the files as they are now and do the next step.", them, titled(s), m.file) + promise
 		return m, ""
 	}
 	mine := legs[i]
@@ -132,7 +132,7 @@ func handOver(legs []leg, now string, t *Tool, cwd string, isOpen bool, others [
 	}
 	m.file = letter(cwd, "since", ReturnBrief(s, from, cwd, mine.tree, now, others))
 	m.text = fmt.Sprintf("You are back. %s went on with this while you were away.\n\nRead `%s` first: what I asked for since then and what has changed. "+
-		"Then do the next step.", from, m.file)
+		"Then do the next step.", from, m.file) + promise
 	return m, mine.ref.ID
 }
 
@@ -148,7 +148,7 @@ func titled(s *Session) string {
 	if len(s.User) == 0 {
 		return "the work in this folder"
 	}
-	return short(Redact(clean(s.User[0])), 60)
+	return headline(s.User[0], 60)
 }
 
 // checkRequest asks a tool to look for mistakes in what has changed. legs is the
@@ -247,7 +247,7 @@ func answerLetter(s *Session, from, kind, cwd string) (m mail) {
 	}
 	what := "."
 	if len(asked) > 0 {
-		what = ": " + short(Redact(clean(asked[0])), 60)
+		what = ": " + headline(asked[0], 60)
 	}
 	m.text = fmt.Sprintf("%s did a task in this folder%s\n\nWhat it did is in `%s`. Read it, so that you know what has changed. "+
 		"If it says what should be better in your work, look at each point yourself and fix what is right. Then go on with your own work.", from, what, m.file)
@@ -315,7 +315,7 @@ func ReturnBrief(s *Session, from, cwd, treeThen, treeNow string, others []strin
 	}
 	body(&b, s, "")
 	section(&b, "Also open", strings.Join(others, "\n"))
-	b.WriteString("\n## Now\n" + see + "Say in two or three lines where things stand. Then do the next step in this same turn. Ask only if it is not clear what it is.\n")
+	b.WriteString("\n## Now\n" + see + "Say in two or three lines where things stand. Then do the next step in this same turn, or say that nothing is left to do. Ask only if it is not clear what comes next.\n")
 	return Redact(clean(b.String()))
 }
 

@@ -12,9 +12,11 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/term"
 )
@@ -22,23 +24,40 @@ import (
 // The test binary plays every part: linked under the name of a tool it acts as
 // that tool, and under agentglide's name it is agentglide.
 func TestMain(m *testing.M) {
+	codex.Also = nil
 	name := filepath.Base(os.Args[0])
 	if name == app {
+		if d, err := time.ParseDuration(os.Getenv("LINGER")); err == nil {
+			linger = d
+		}
 		os.Exit(run(os.Args[1:]))
 	}
 	if t := toolByName(name); t != nil {
 		os.Exit(playTool(t, os.Args[1:]))
 	}
-	os.Exit(m.Run())
+	// No test may reach the real tools, their accounts or the user's own settings, not
+	// even with something that still runs when a test is over.
+	dir, err := os.MkdirTemp("", app)
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv("HOME", dir)
+	os.Setenv("AGENTGLIDE_HOME", filepath.Join(dir, "own"))
+	os.Setenv("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
 }
 
 // fake is a tool with a made-up model. It keeps its session file, reports its
 // limits and its state, draws on the same screen and closes in the way of the
 // real one. Files named after it in the home folder steer it: used (percent),
-// reset (time), signedout, closes, deaf, slow (works until the file is gone),
-// asks (needs a "y", and writes down in answers what it gets), mute (does not
+// reset (time), signedout, closes, deaf, slow (works until the file is gone, or esc;
+// not if it says stubborn, or stuck, and then it does not read either),
+// wakes (begins with this by itself), asks (needs a "y", and writes down in answers what it gets), mute (does not
 // report its state), own (the effort that it is set to), bigout (the model Big has
-// reached a limit of its own), hold (tells its limits only when the file is gone,
+// reached a limit of its own), adds (what its answers end with), says (its next answers, with ==== between them),
+// wonders (what it asks the tool that it helps), hold (tells its limits only when the file is gone,
 // as they were when it was asked).
 type fake struct {
 	*Tool
@@ -48,6 +67,8 @@ type fake struct {
 	keys                   chan []byte
 	early                  []byte
 	loaded                 bool
+	server                 []string // the command of agentglide's server, for Claude Code
+	ask                    func(method string, params any) string
 }
 
 func home(name string) string { return filepath.Join(os.Getenv("HOME"), name) }
@@ -57,16 +78,26 @@ func (f *fake) told(what string) string {
 	return string(b)
 }
 
-func (f *fake) used() float64 { n, _ := strconv.ParseFloat(f.told("used"), 64); return n }
+// its is told of the tool itself, which has the limits of its helper as well.
+func (f *fake) its(what string) string {
+	b, _ := os.ReadFile(home(f.real().ID + "." + what))
+	return string(b)
+}
+
+func (f *fake) used() float64 { n, _ := strconv.ParseFloat(f.its("used"), 64); return n }
 func (f *fake) reset() int64 {
-	if n, _ := strconv.ParseInt(f.told("reset"), 10, 64); n > 0 {
+	if n, _ := strconv.ParseInt(f.its("reset"), 10, 64); n > 0 {
 		return n
 	}
 	return time.Now().Add(time.Hour).Unix()
 }
 
 func playTool(t *Tool, args []string) int {
+	if helping := toolByID(setting("TOOL")); helping != nil && helping.of == t {
+		t = helping // as such it has files of its own
+	}
 	f := &fake{Tool: t}
+	t = t.real()
 	line := strings.Join(args, " ")
 	switch {
 	case t.Check != nil && strings.HasPrefix(line, strings.Join(t.Check, " ")):
@@ -136,6 +167,9 @@ func playTool(t *Tool, args []string) int {
 				fmt.Println(encode(object{"id": 2, "result": object{"data": []object{
 					{"model": "gpt-x", "displayName": "GPT-X", "description": "For everyday work", "isDefault": true, "defaultReasoningEffort": "medium", "supportedReasoningEfforts": levels},
 					{"model": "gpt-y", "displayName": "GPT-Y", "description": "Small and quick", "defaultReasoningEffort": "low", "supportedReasoningEfforts": levels[:2]},
+					{"model": "gpt-6.2-sol", "displayName": "GPT-6.2-Sol", "description": "Fast", "defaultReasoningEffort": "low", "supportedReasoningEfforts": levels},
+					{"model": "gpt-6-luna", "displayName": "GPT-6-Luna", "description": "Small", "defaultReasoningEffort": "medium", "supportedReasoningEfforts": levels},
+					{"model": "gpt-5-sol", "displayName": "GPT-5-Sol", "description": "Legacy model", "defaultReasoningEffort": "medium", "supportedReasoningEfforts": levels},
 					{"model": "gpt-z", "displayName": "GPT-Z", "hidden": true}}}}))
 			} else if strings.Contains(in.Text(), "config/read") {
 				fmt.Println(`{"id":2,"result":{"config":{"model":null,"model_reasoning_effort":"high"}}}`)
@@ -191,6 +225,17 @@ func (f *fake) play(args []string) int {
 			if v, ok := strings.CutPrefix(next(), "model_reasoning_effort="); ok {
 				f.effort = strings.Trim(v, `"`)
 			}
+		case "--mcp-config":
+			var c struct {
+				Servers map[string]struct {
+					Command string
+					Args    []string
+				} `json:"mcpServers"`
+			}
+			json.Unmarshal([]byte(next()), &c)
+			f.server = append([]string{c.Servers[app].Command}, c.Servers[app].Args...)
+		case "--permission-mode", "--mode":
+			next()
 		case "--no-server", "--no-daemon", "--prompt-interactive", "--verbose":
 		default:
 			prompt = a
@@ -200,13 +245,17 @@ func (f *fake) play(args []string) int {
 		f.id = f.ID + "-" + strconv.Itoa(os.Getpid())
 	}
 	if f.model == "" {
-		f.model = map[*Tool]string{claude: "big", codex: "gpt-x", antigravity: "gemini-4-neon-high"}[f.Tool]
+		f.model = map[*Tool]string{claude: "big", codex: "gpt-x", antigravity: "gemini-4-neon-high"}[f.real()]
 	}
 	if f.effort == "" {
 		f.effort = "high"
 	}
 	footer := func() {}
-	switch f.Tool {
+	if f.server != nil {
+		c := exec.Command(f.server[0], f.server[1:]...)
+		f.connect(c)
+	}
+	switch f.real() {
 	case claude:
 		f.path = filepath.Join(claudeConfig(), "projects", notAlnum.ReplaceAllString(cwd, "-"), f.id+".jsonl")
 	case antigravity:
@@ -225,7 +274,7 @@ func (f *fake) play(args []string) int {
 	// All of them ask the terminal a few things at the start. The answers must
 	// come back to them and to nobody else.
 	fmt.Print("\x1b[?2004h\x1b]7501;?\x1b\\\x1b]11;?\x07\x1b[c\x1b[?1049h")
-	if f.Tool == antigravity { // only its first picture is on the other screen
+	if f.real() == antigravity { // only its first picture is on the other screen
 		fmt.Print("\x1b[2JLOADING")
 		time.Sleep(30 * time.Millisecond)
 		fmt.Print("\x1b[?1049l")
@@ -245,14 +294,14 @@ func (f *fake) play(args []string) int {
 	go footer()
 	f.is("idle")
 	f.report("idle")
-	if f.Tool == antigravity {
+	if f.real() == antigravity {
 		f.report("idle")
 	}
 	if prompt != "" && f.told("deaf") == "" {
 		f.message(prompt)
 	}
 	bye := func(why string) {
-		if f.Tool != antigravity {
+		if f.real() != antigravity {
 			fmt.Print("\x1b[?1049l")
 		}
 		say("%s ENDED BY %s", f.ID, why)
@@ -266,6 +315,12 @@ func (f *fake) play(args []string) int {
 				bye("SIGNAL")
 				return 0
 			case b = <-f.keys:
+			case <-time.After(100 * time.Millisecond):
+				if text := f.told("wakes"); text != "" {
+					os.Remove(home(f.ID + ".wakes"))
+					f.message(text)
+				}
+				continue
 			}
 		}
 		for len(b) > 0 {
@@ -293,6 +348,9 @@ func (f *fake) play(args []string) int {
 					return 7
 				}
 				f.message(text)
+			case raw == "\x7f":
+				_, n := utf8.DecodeLastRuneInString(typed)
+				typed = typed[:len(typed)-n]
 			default:
 				typed += raw
 			}
@@ -310,7 +368,6 @@ func (f *fake) is(state string) {
 // message is one turn. "make x" makes the file x.
 func (f *fake) message(text string) {
 	now := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
-	refused := f.used() >= 100 || f.model == "big" && f.told("bigout") != ""
 	text = strings.TrimSpace(text)
 	short := oneLine(text, 40)
 	switch {
@@ -323,59 +380,128 @@ func (f *fake) message(text string) {
 		short = "read the answer"
 	}
 	f.is("working")
-	for f.told("slow") != "" {
-		time.Sleep(20 * time.Millisecond)
+	written := false
+	request := func() { // they write it down at once, here only where a test looks
+		if written {
+			return
+		}
+		switch written = true; f.real() {
+		case claude:
+			note(f.path, encode(object{"type": "user", "timestamp": now, "origin": object{"kind": "human"}, "message": object{"content": text}}))
+		case antigravity:
+			note(f.path, encode(object{"type": "USER_INPUT", "created_at": now, "content": "<USER_REQUEST>\n" + text + "\n</USER_REQUEST>"}))
+			cwd, _ := os.Getwd()
+			writeJSON(filepath.Join(agyConfig(), "cache", "last_conversations.json"), map[string]string{cwd: f.id})
+		case codex:
+			note(f.path, encode(object{"timestamp": now, "type": "event_msg", "payload": object{"type": "item_completed",
+				"item": object{"type": "UserMessage", "content": []object{{"type": "text", "text": text}}}}}))
+		}
 	}
+	for how := f.told("slow"); how != ""; how = f.told("slow") {
+		if how == "stuck" { // it does not even read
+			time.Sleep(20 * time.Millisecond)
+			continue
+		}
+		select {
+		case b := <-f.keys:
+			if note(home(f.ID+".pressed"), strconv.Quote(string(b))); string(b) == "\x1b" && how != "stubborn" {
+				switch f.real() { // they write down the request at once
+				case claude:
+					for _, said := range []string{text, "[Request interrupted by user]"} {
+						note(f.path, encode(object{"type": "user", "timestamp": now, "origin": object{"kind": "human"}, "message": object{"content": []object{{"type": "text", "text": said}}}}))
+					}
+				case codex:
+					note(f.path, encode(object{"timestamp": now, "type": "event_msg", "payload": object{"type": "item_completed",
+						"item": object{"type": "UserMessage", "content": []object{{"type": "text", "text": text}}}}}))
+				}
+				say("%s STOPPED: %s", f.ID, short)
+				f.is("idle")
+				return
+			}
+			f.early = append(f.early, b...)
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	refused := f.used() >= 100 || f.model == "big" && f.told("bigout") != "" // it can come in the middle
 	if f.told("asks") != "" {
 		os.Remove(home(f.ID + ".asks"))
+		request()
 		say("%s ASKS: may I?", f.ID)
 		f.is("blocked:kind=permission")
 		for answer := ""; answer != "y"; {
 			answer = string(<-f.keys)
 			note(home(f.ID+".answers"), strconv.Quote(answer))
+			if answer == "n" {
+				say("%s STOPPED: %s", f.ID, short)
+				f.is("idle")
+				return
+			}
 		}
 		f.is("working")
 	}
+	if rest, ok := strings.CutPrefix(text, "give away "); ok {
+		f.giveAway(rest)
+	}
+	if q := f.told("wonders"); q != "" {
+		os.Remove(home(f.ID + ".wonders"))
+		if f.real() == antigravity {
+			out, _ := exec.Command(home("bin/"+app), "ask", q).Output()
+			note(home(f.ID+".told"), string(out))
+		} else {
+			f.use(askTool, object{"question": q})
+		}
+	}
 	reply := f.ID + " did: " + short
+	if says := f.told("says"); says != "" {
+		reply, says, _ = strings.Cut(says, "\n====\n")
+		if says == "" {
+			os.Remove(home(f.ID + ".says"))
+		} else {
+			os.WriteFile(home(f.ID+".says"), []byte(says), 0o644)
+		}
+	}
+	if more := f.told("adds"); more != "" {
+		reply += ". " + more
+	}
 	if name, ok := strings.CutPrefix(text, "make "); ok && !refused {
 		os.WriteFile(name, []byte("by "+f.ID+"\n"), 0o644)
 	}
-	switch f.Tool {
+	request()
+	switch f.real() {
 	case claude:
-		note(f.path, encode(object{"type": "user", "timestamp": now, "origin": object{"kind": "human"}, "message": object{"content": text}}))
 		if refused {
 			said := "You've hit your session limit"
 			note(f.path, encode(object{"type": "assistant", "timestamp": now, "isApiErrorMessage": true, "error": "rate_limit",
 				"message": object{"content": []object{{"type": "text", "text": said}}}}))
 			f.call(f.hook, object{"hook_event_name": "StopFailure", "error": "rate_limit", "session_id": f.id, "transcript_path": f.path, "last_assistant_message": said})
 		} else {
-			note(f.path, encode(object{"type": "assistant", "timestamp": now, "message": object{"content": []object{{"type": "text", "text": reply}}}}))
+			for _, part := range []string{reply, ""} { // each part of an answer is a line, with the same numbers
+				note(f.path, encode(object{"type": "assistant", "timestamp": now, "message": object{"id": "msg_" + now, "model": "claude-" + f.model + "-6",
+					"usage": object{"input_tokens": 1000, "cache_creation_input_tokens": 500, "cache_read_input_tokens": 9000, "output_tokens": 200}, "content": []object{{"type": "text", "text": part}}}}))
+			}
 		}
 	case antigravity:
-		note(f.path, encode(object{"type": "USER_INPUT", "created_at": now, "content": "<USER_REQUEST>\n" + text + "\n</USER_REQUEST>"}))
-		cwd, _ := os.Getwd()
-		writeJSON(filepath.Join(agyConfig(), "cache", "last_conversations.json"), map[string]string{cwd: f.id})
 		if !refused {
-			note(f.path, encode(object{"type": "PLANNER_RESPONSE", "created_at": now, "content": reply}))
+			note(f.path, encode(object{"type": "PLANNER_RESPONSE", "created_at": now, "content": reply, "model": f.model, "input_tokens": 3000, "cache_read_tokens": 100, "output_tokens": 50}))
 		}
 	case codex:
 		item := func(kind, text string) {
 			note(f.path, encode(object{"timestamp": now, "type": "event_msg", "payload": object{"type": "item_completed",
 				"item": object{"type": kind, "content": []object{{"type": "text", "text": text}}}}}))
 		}
-		item("UserMessage", text)
 		end := object{"type": "task_complete"}
 		if refused {
 			end["error"] = object{"message": "You've hit your usage limit.", "codex_error_info": "usage_limit_exceeded"}
 		} else {
 			item("AgentMessage", reply)
+			note(f.path, encode(object{"timestamp": now, "type": "token_usage_record", "payload": object{"model": f.model, "usage": object{"input_tokens": 5000, "cached_input_tokens": 1000, "output_tokens": 70}}}))
 		}
 		note(f.path, encode(object{"timestamp": now, "type": "event_msg", "payload": end}))
 	}
 	if refused {
 		reply = f.ID + " refused: " + short
 	}
-	say("%s", reply)
+	say("%s", strings.ReplaceAll(reply, "\n", "\r\n"))
 	f.is("done")
 	f.report("idle")
 }
@@ -391,7 +517,7 @@ func (f *fake) call(command string, in any) string {
 func (f *fake) report(state string) {
 	cwd, _ := os.Getwd()
 	in := object{"session_id": f.id, "transcript_path": f.path, "cwd": cwd, "agent_state": state}
-	switch f.Tool {
+	switch f.real() {
 	case claude:
 		in["rate_limits"] = object{"five_hour": object{"used_percentage": f.used(), "resets_at": f.reset()}}
 		in["model"] = object{"id": map[string]string{"big": "claude-big-6[1m]", "small": "claude-small-6"}[f.model], "display_name": "A model"}
@@ -434,19 +560,8 @@ func (f *fake) footer(args []string) (show func()) {
 	for _, v := range strings.Split(m[3], ",") {
 		c.Env = append(c.Env, strings.ReplaceAll(v, `"`, ""))
 	}
-	in, _ := c.StdinPipe()
-	out, _ := c.StdoutPipe()
-	c.Start()
-	answers := bufio.NewReader(out)
-	n := 0
-	ask := func(method string, params any) string {
-		n++
-		io.WriteString(in, encode(object{"jsonrpc": "2.0", "id": n, "method": method, "params": params})+"\n")
-		a, _ := answers.ReadString('\n')
-		return a
-	}
-	ask("initialize", object{})
-	io.WriteString(in, `{"jsonrpc":"2.0","method":"notifications/initialized"}`+"\n")
+	f.connect(c)
+	ask := f.ask
 	if !strings.Contains(ask("tools/list", object{}), codexURI) {
 		panic("the server does not offer a status line")
 	}
@@ -472,6 +587,84 @@ func (f *fake) footer(args []string) (show func()) {
 			}
 		}
 	}
+}
+
+// connect starts agentglide's server. Several can ask it at the same time.
+func (f *fake) connect(c *exec.Cmd) {
+	in, _ := c.StdinPipe()
+	out, _ := c.StdoutPipe()
+	c.Start()
+	var mu sync.Mutex
+	n, waiting := 0, map[int]chan string{}
+	go func() {
+		eachLine(out, func(b []byte) {
+			var a struct {
+				ID     int
+				Method string
+			}
+			if json.Unmarshal(b, &a); a.Method != "" {
+				note(home(f.ID+".heard"), a.Method)
+				return
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if w := waiting[a.ID]; w != nil {
+				w <- string(b)
+			}
+		})
+	}()
+	f.ask = func(method string, params any) string {
+		mu.Lock()
+		n++
+		w := make(chan string, 1)
+		waiting[n] = w
+		io.WriteString(in, encode(object{"jsonrpc": "2.0", "id": n, "method": method, "params": params})+"\n")
+		mu.Unlock()
+		return <-w
+	}
+	f.ask("initialize", object{})
+	io.WriteString(in, `{"jsonrpc":"2.0","method":"notifications/initialized"}`+"\n")
+}
+
+// giveAway is what a tool does in auto mode: "give away tests normal small cart tests:
+// make y", and with "and wait" at the end it asks for the answer in the same turn. What it
+// has to decide for that, it decides.
+func (f *fake) giveAway(what string) {
+	what, wait := strings.CutSuffix(what, " and wait")
+	head, task, _ := strings.Cut(what, ": ")
+	w := strings.SplitN(head, " ", 4)
+	if f.real() == antigravity {
+		run := func(args ...string) string {
+			out, _ := exec.Command(home("bin/"+app), args...).Output()
+			return strings.TrimSpace(string(out))
+		}
+		note(home(f.ID+".told"), run("share", w[0], w[1], w[2], w[3], task))
+		for wait {
+			said := run("answers")
+			note(home(f.ID+".told"), said)
+			if wait = strings.Contains(said, "before this is decided"); wait {
+				note(home(f.ID+".told"), run("decide", w[3], "Take the first."))
+			}
+		}
+		return
+	}
+	note(home(f.ID+".tools"), f.ask("tools/list", object{}))
+	f.use(shareTool, object{"kind": w[0], "difficulty": w[1], "size": w[2], "title": w[3], "task": task})
+	for wait {
+		if wait = strings.Contains(f.use(answersTool, object{}), "before this is decided"); wait {
+			f.use(decideTool, object{"part": w[3], "decision": "Take the first."})
+		}
+	}
+}
+
+// use calls one of agentglide's tools.
+func (f *fake) use(name string, args object) string {
+	var a struct {
+		Result struct{ Content []struct{ Text string } }
+	}
+	json.Unmarshal([]byte(f.ask("tools/call", object{"name": name, "arguments": args})), &a)
+	note(home(f.ID+".told"), a.Result.Content[0].Text)
+	return a.Result.Content[0].Text
 }
 
 func treeText(v any) string {

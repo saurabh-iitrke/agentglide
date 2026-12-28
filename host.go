@@ -51,8 +51,31 @@ type child struct {
 	visited int    // the higher, the later the user was there
 	note    string // what it has known from the start
 	extra   []string
-	draft   bool // something is typed that has not been sent
-	slash   bool // it ends with a \, which makes enter a new line
+	paused  bool      // another tool goes on with its work; it stays open and does nothing
+	heir    *Tool     // that tool, once it is open
+	halted  time.Time // when it was last told to stop what it does
+	cut     bool      // the pause has stopped it in the middle of something
+	draft   bool      // something is typed that has not been sent
+	typed   field     // what that is, as far as one can tell
+	slash   bool      // it ends with a \, which makes enter a new line
+
+	// For the way back in auto mode.
+	finished bool      // it is done with its last turn
+	checked  bool      // and it is known whether that ended with a question
+	puzzled  bool      // it did
+	broke    bool      // the user has stopped it
+	stopped  bool      // that is how its last turn has ended
+	refusing bool      // or else with an answer of the user's
+	leaves   time.Time // when the other tool gets the work, unless the user stays
+
+	errand *errand          // the part of another tool's work that it does
+	auto   bool             // it was opened in auto mode
+	piece  *piece           // what it is at now
+	began  time.Time        // when it has begun with that
+	act    string           // what it does at this moment
+	steps  []Step           // and how far it is with its plan
+	seenAt time.Time        // when that was read
+	read   map[string]int64 // how much of its session files has been counted
 }
 
 func (c *child) write(b []byte) {
@@ -65,26 +88,45 @@ func (c *child) write(b []byte) {
 // send passes on what the user has typed. When the tool has asked something, that
 // is the answer. Otherwise it is text, until they send it.
 func (c *child) send(b []byte) {
+	if c.paused && c.state == "blocked" && len(plain(b))+len(readKeys(b)) > 0 {
+		c.wake() // they answer what it had asked
+	}
 	for rest := b; len(rest) > 0 && c.state != "blocked"; {
 		t, more, ok := next(rest)
 		if !ok {
+			c.broke = c.broke || c.state == "working" && readKey(rest) == keyEsc
 			break
 		}
 		switch enter := t.raw[0] != '\n' && readKey(t.raw) == keyEnter; { // with shift, or as ctrl + j, it is a new line
 		case t.kind == 0:
 			c.draft, c.slash = true, bytes.HasSuffix(t.raw, []byte{'\\'})
+			c.typed.put(string(t.raw))
 		case enter && c.slash:
 			c.slash = false
+			c.typed.key([]byte("\x7f"))
+			c.typed.put("\n")
+		case c.state == "working" && readKey(t.raw) == keyEsc:
+			c.broke = true
 		case enter || ctrlC.press(t.raw):
+			c.broke = c.broke || !enter && c.state == "working"
+			if enter && c.draft {
+				c.wake() // they go on in it themselves
+			}
 			c.draft, c.mail.typed, c.back = false, false, false
+			c.typed.clear()
 			if enter && c.state == "" { // it does not say when it goes on
 				c.refused = nil
 			}
+		default:
+			c.typed.follow(t.raw)
 		}
 		rest = more
 	}
 	c.write(b)
 }
+
+// wake ends a pause.
+func (c *child) wake() { c.paused, c.heir, c.back, c.cut = false, nil, false, false }
 
 // Host runs the tools side by side in this terminal, one of them in view.
 // Everything in it belongs to the loop in Run.
@@ -127,8 +169,21 @@ type Host struct {
 	ending    bool      // everything is being closed
 	fell      time.Time // when the tool in view closed and another took its place
 	code      int
-	last      *child   // the one that was open to the end
-	parting   []string // what to print when all is closed
+	pieces    []*piece // what was done in this run
+	used      map[*Tool]map[string]limit
+	samples   map[*Tool][]sample
+	learned   learned
+	kinds     []kind // of work in this project, as its files and the log say
+	wish      *wish  // a request that another tool makes clear
+
+	unchecked  int       // how many files have changed since somebody looked for mistakes
+	reviewed   string    // how the folder was then, or at the start
+	reviewedAt time.Time // when that was
+	looked     time.Time // and when these files were counted
+
+	due     []*errand // parts that are done, and the tool that gave them away has not asked yet
+	last    *child    // the one that was open to the end
+	parting []string  // what to print when all is closed
 }
 
 // ask is a question to the terminal that a tool, or agentglide, waits for.
@@ -141,6 +196,7 @@ type ask struct {
 func newHost(run, self, cwd string, extra []string) *Host {
 	h := &Host{run: run, self: self, cwd: cwd, began: time.Now(), set: loadSettings(), extra: extra, ctx: context.Background(), focused: true,
 		asking: map[*Tool]bool{}, askAgain: map[*Tool]bool{}, scouting: map[*Tool]bool{}, signedOut: map[*Tool]bool{}, told: map[*Tool]int64{}, spent: map[*Tool]bool{}, back: map[*Tool]bool{},
+		used: map[*Tool]map[string]limit{}, samples: map[*Tool][]sample{},
 		keys: make(chan []byte, 64), later: make(chan func(), 64),
 		tty: &display{modes: map[int]bool{}, theme: theme{deep: deepColour()}}}
 	h.key, _ = h.set.hotkey()
@@ -161,7 +217,7 @@ func exists(path string) bool { _, err := os.Stat(path); return err == nil }
 
 func (h *Host) usage(t *Tool) Usage {
 	u := usageIn(h.run, t)
-	if t == antigravity { // which of its limits count depends on the model
+	if t.real() == antigravity { // which of its limits count depends on the model
 		if m, _, ok := h.uses(t); ok {
 			u.Active = agyGroup(m.ID)
 		}
@@ -205,14 +261,14 @@ func (h *Host) spawn(t *Tool, args []string) (*child, error) {
 	}
 	cmd := exec.Command(path, args...)
 	cmd.Dir = h.cwd
-	cmd.Env = append(os.Environ(), strings.ToUpper(app)+"_RUN="+h.run)
+	cmd.Env = append(os.Environ(), strings.ToUpper(app)+"_RUN="+h.run, strings.ToUpper(app)+"_TOOL="+t.ID)
 	started := time.Now() // before it can do anything, such as reach its limit
 	f, err := pty.StartWithSize(cmd, h.size())
 	if err != nil {
 		return nil, err
 	}
 	c := &child{tool: t, cmd: cmd, pty: f, in: make(chan []byte, 256), done: make(chan struct{}),
-		started: started, vt: newVT(h.tty.cols, h.tty.room()), fresh: true}
+		started: started, vt: newVT(h.tty.cols, h.tty.room()), fresh: true, read: map[string]int64{}}
 	c.vt.hide()
 	go func() {
 		for {
@@ -317,6 +373,7 @@ func (h *Host) close(c *child) {
 	}
 	c.ended = true
 	c.pty.Close()
+	h.clockOut(c, itsStopped)
 	h.kids = slices.DeleteFunc(h.kids, func(k *child) bool { return k == c })
 	h.asks = slices.DeleteFunc(h.asks, func(a ask) bool { return a.from == c })
 	h.tty.add("\x1b]7501;state=clear:id=" + c.tool.ID + "\x1b\\")
@@ -371,10 +428,11 @@ func (h *Host) inView(c *child) bool {
 	return c == h.front && h.card == nil && !c.fresh && !c.waiting
 }
 
-// latest is the open tool that the user was in last, other than the one in front.
+// latest is the open tool that the user was in last, other than the one in front. A
+// helper is not one of theirs.
 func (h *Host) latest() (best *child) {
 	for _, c := range h.kids {
-		if c != h.front && c.then == nil && (best == nil || c.visited > best.visited) {
+		if c != h.front && c.then == nil && c.errand == nil && (best == nil || c.visited > best.visited) {
 			best = c
 		}
 	}
@@ -417,7 +475,7 @@ func (h *Host) output(c *child, b []byte) {
 			h.look()
 		}
 	}
-	h.stale = h.stale || h.card != nil && c == h.front && c.vt.dirty
+	h.stale = h.stale || h.card != nil && (c == h.front || c == h.card.peek) && c.vt.dirty
 }
 
 // hold waits a moment with what a tool draws on the main screen. Most tools go
@@ -621,6 +679,9 @@ func (h *Host) report(c *child, args string) {
 	if s := pick(c.asking != "", "blocked", c.said); s != c.state {
 		c.worked = c.worked || c.state == "working"
 		c.state, c.changed, c.seen = s, time.Now(), h.inView(c) && h.focused
+		if s == "working" && c.piece == nil {
+			c.began = c.changed
+		}
 	}
 }
 
@@ -673,6 +734,9 @@ func (h *Host) input(b []byte) {
 				h.front.write(t.raw)
 			}
 		case t.kind == '[' && (t.id == "<M" || t.id == "<m") && (h.card != nil || h.outside(t)):
+			h.keysTyped(typed)
+			typed = nil
+			h.clicked(t)
 		default:
 			typed = append(typed, t.raw...)
 		}
@@ -692,12 +756,24 @@ func (h *Host) pasted(b []byte) {
 		h.early = append(h.early, b...)
 		return
 	}
+	if h.card != nil && h.card.peek != nil {
+		h.card.peek.write(b)
+		return
+	}
+	if h.card != nil && h.card.field != nil {
+		h.card.field.put(unmarked(b))
+		h.draw()
+		return
+	}
 	own := h.card != nil && h.card.own && time.Since(h.card.opened) < 700*time.Millisecond
 	if own {
 		h.card.opened = time.Now() // the rest of it as well
 	}
 	if c := h.front; c != nil && len(b) > 0 && (h.card == nil || own) {
-		c.draft = c.draft || c.state != "blocked"
+		if c.state != "blocked" {
+			c.draft = true
+			c.typed.put(unmarked(b))
+		}
 		c.write(b)
 	}
 }
@@ -713,6 +789,10 @@ func (h *Host) keysTyped(b []byte) {
 }
 
 const pasteStart, pasteEnd = "\x1b[200~", "\x1b[201~"
+
+func unmarked(paste []byte) string {
+	return strings.NewReplacer(pasteStart, "", pasteEnd, "").Replace(string(paste))
+}
 
 var suspendKey, ctrlC = ctrl('z'), ctrl('c')
 
@@ -745,7 +825,7 @@ func (h *Host) forward(b []byte) {
 	if ctrlC.press(b) && time.Since(h.fell) < 700*time.Millisecond {
 		h.fell, b = time.Now(), ctrlC.without(b)
 	}
-	if len(b) > 0 {
+	if len(b) > 0 && !c.stays(b) {
 		c.send(b)
 	}
 }
@@ -785,11 +865,17 @@ func (h *Host) tick() {
 	if h.ticks%8 == 0 {
 		h.checkBack()
 	}
+	if h.ticks%8 == 0 {
+		h.measure()
+	}
+	h.errands()
+	h.giveBack()
+	h.cardTick()
 	if h.ticks%7200 == 0 { // half an hour; opening the menu asks at once
 		h.refresh(29 * time.Minute)
 	}
 	if h.card != nil {
-		if h.ticks%4 == 0 || h.stale {
+		if h.ticks%4 == 0 || h.stale || h.card.live {
 			h.freshen()
 		}
 	} else if c := h.front; c != nil && h.inView(c) {
@@ -805,7 +891,14 @@ func (h *Host) Run(begin func()) (int, error) {
 	if !term.IsTerminal(fd) || !term.IsTerminal(int(os.Stdout.Fd())) {
 		return 1, errors.New("this needs a terminal")
 	}
-	defer os.RemoveAll(h.run)
+	defer func() {
+		for range 3 {
+			if os.RemoveAll(h.run) == nil {
+				return
+			}
+			time.Sleep(50 * time.Millisecond) // a tool that is closing has just written something there
+		}
+	}()
 	old, err := term.MakeRaw(fd)
 	if err != nil {
 		return 1, err
@@ -851,7 +944,12 @@ func (h *Host) Run(begin func()) (int, error) {
 	h.tty.modes[1004] = true
 	h.after(300*time.Millisecond, h.begin) // a terminal that does not say much
 	// The menu should know all of it when it opens. First comes the tool itself.
-	h.after(time.Second, func() { h.refresh(10 * time.Minute) })
+	h.after(time.Second, func() {
+		h.refresh(10 * time.Minute)
+		if h.set.Auto {
+			h.learnKinds()
+		}
+	})
 	for !h.over {
 		if h.stale && time.Since(h.drawn) > 90*time.Millisecond {
 			h.draw()
@@ -869,6 +967,9 @@ func (h *Host) Run(begin func()) (int, error) {
 		case <-tick.C:
 			h.tick()
 		}
+	}
+	for _, p := range h.pieces {
+		p.settle()
 	}
 	h.tty.leave(h.last)
 	if c := h.last; c != nil && h.tty.owner != c && !c.vt.alt() {

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 )
 
 // Window is one usage limit as the tool itself reports it.
@@ -173,10 +174,15 @@ func writeJSON(path string, v any) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
+	dir := filepath.Dir(path)
+	// What a tool reports while it closes can come after the run has ended. The folder of
+	// the run is gone then, and stays so.
+	if !strings.HasPrefix(filepath.Base(dir), runName) {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
 	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-*") // 0600
+	f, err := os.CreateTemp(dir, ".tmp-*") // 0600
 	if err != nil {
 		return err
 	}
@@ -200,7 +206,7 @@ func readJSON(path string, v any) bool {
 
 // Limits belong to the account, so they are kept for all runs. Sessions and
 // refusals belong to one run.
-func usagePath(t *Tool) string { return filepath.Join(appHome(), "usage-"+t.ID+".json") }
+func usagePath(t *Tool) string { return filepath.Join(appHome(), "usage-"+t.real().ID+".json") }
 
 func loadUsage(t *Tool) (u Usage) { readJSON(usagePath(t), &u); return u }
 

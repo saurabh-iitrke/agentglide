@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -12,9 +13,13 @@ type settings struct {
 	Apart   bool   `json:"apart,omitempty"`   // project rules are not shared between the tools
 	Tell    bool   `json:"tell,omitempty"`    // when a limit ends, only tell; do not go on
 	Sound   bool   `json:"sound,omitempty"`   // when a tool needs the user
+	Auto    bool   `json:"auto,omitempty"`    // agentglide shares out the work
 	Greeted bool   `json:"greeted,omitempty"` // has seen the first screen
+	Way     string `json:"way,omitempty"`     // which tools make a prompt clear, if not the best ones
 
-	Models map[string]choice `json:"models,omitempty"` // for each tool
+	Spared []string                     `json:"spared,omitempty"` // tools that get work only when the user chooses them
+	Models map[string]choice            `json:"models,omitempty"` // for each tool
+	Prefer map[string]map[string]string `json:"prefer,omitempty"` // for each folder and kind of work, the tool that does it in auto mode
 }
 
 func settingsPath() string { return filepath.Join(appHome(), "settings.json") }
@@ -22,6 +27,19 @@ func settingsPath() string { return filepath.Join(appHome(), "settings.json") }
 func loadSettings() (s settings) { readJSON(settingsPath(), &s); return s }
 
 func (s settings) save() { writeJSON(settingsPath(), s) }
+
+// spares is whether the user keeps a tool for themselves. It gets work only when they
+// choose it, so that its limit is there for what they need it for.
+func (s *settings) spares(t *Tool) bool { return slices.Contains(s.Spared, t.real().ID) }
+
+func (s *settings) spare(t *Tool) {
+	if s.spares(t) {
+		s.Spared = slices.DeleteFunc(s.Spared, func(id string) bool { return id == t.ID })
+	} else {
+		s.Spared = append(s.Spared, t.ID)
+	}
+	s.save()
+}
 
 // hotkey is the key in use: from the environment, the settings, or as it comes.
 func (s settings) hotkey() (Hotkey, bool) {
@@ -36,12 +54,6 @@ func (s settings) hotkey() (Hotkey, bool) {
 // rows are the lines of the settings screen: what each is called, how it stands,
 // and what enter does.
 func (s *settings) rows() []row {
-	pick := func(on bool, yes, no string) string {
-		if on {
-			return yes
-		}
-		return no
-	}
 	flip := func(b *bool) func() { return func() { *b = !*b; s.save() } }
 	key, _ := s.hotkey()
 	keyRow := row{label: "Menu key", right: key.Name, pick: func() {
@@ -53,8 +65,8 @@ func (s *settings) rows() []row {
 	}
 	return []row{
 		keyRow,
-		{label: "Project rules", right: pick(s.Apart, "not shared", "shared with every tool"), pick: flip(&s.Apart)},
-		{label: "When a limit ends", right: pick(s.Tell, "tell me", "go on by itself"), pick: flip(&s.Tell)},
-		{label: "Sound when a tool needs me", right: pick(s.Sound, "on", "off"), pick: flip(&s.Sound)},
+		{label: "Share project rules", note: "the same for every tool", end: turned(!s.Apart), pick: flip(&s.Apart)},
+		{label: "Go on after a limit", note: "or it only tells you", end: turned(!s.Tell), pick: flip(&s.Tell)},
+		{label: "Sound", note: "when a tool needs you", end: turned(s.Sound), pick: flip(&s.Sound)},
 	}
 }

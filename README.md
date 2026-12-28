@@ -5,7 +5,7 @@ between them. Use each model for what it does best, get a second opinion from an
 one, and continue the same work in the next tool when you hit your Claude Code usage
 limit. Free and open source (MIT), for macOS and Linux.
 
-<img src="docs/demo.gif" width="540" alt="Claude Code builds a shop, a Gemini model in Antigravity makes its photos, GPT in Codex finds an expensive bug, and Claude Code fixes it">
+<img src="docs/new-in-0.4.gif" width="540" alt="The menu with all three tools and what is left of each limit, a rough prompt made clear by another tool, tests given to a model that uses less, its question answered without switching, a tool kept for yourself, and the summary">
 
 ## What it is good for
 
@@ -17,6 +17,13 @@ limit. Free and open source (MIT), for macOS and Linux.
 - **No waiting at a limit.** When Claude Code reaches its usage limit, a menu opens
   by itself. Codex or Antigravity carries on from there, and Claude Code gets the
   work back when its limit ends. It works between any two of the three.
+- **A clear prompt before any work begins.** Write your request as it comes to mind.
+  Another tool looks at your project, asks what only you can say, and makes a clear
+  prompt of it, so that your main model does not start in the wrong direction.
+- **Small work for small models.** In auto mode your tool keeps the decisions and gives
+  clear parts of the work to a model that uses less, in any of the three.
+- **You see what it costs.** A summary shows what each request took and used, across
+  all tools.
 
 All of them stay open, and one key moves you between them. You run the real tools
 with your own accounts and settings, in any terminal: Terminal, Ghostty, iTerm2,
@@ -61,28 +68,88 @@ session in this folder, even if you ran it without agentglide.
 | Key | What it does |
 | --- | --- |
 | `ctrl + space` | opens the menu: your tools, what they are doing, and how much usage is left |
-| `ctrl + space + space` | jumps to your other tool: keep holding ctrl and press space twice. With three open, the one that has news for you comes first |
+| `ctrl + space + space` | jumps to your other tool: keep holding ctrl and press space twice. With three open, the one that has news for you comes first. If it has a question, that opens right where you are |
 | `m` in the menu | the model and the effort of a tool |
 | `p` in the menu | read what a tool will get, before it gets it |
+
+The menu suggests what makes sense right now: to answer a tool that asks something, to
+go on in another one before your limit ends, to have your changes checked, or to improve
+what you have typed. No model runs for that.
 
 Choose another tool in the menu, and say what it should do:
 
 - **Continue my work**: it takes over. It knows what you asked for, what is done,
-  what failed and what comes next.
+  what failed and what comes next. The tool you come from is paused: it stops what
+  it was doing, and its session stays open. Go back to it in the menu, and it goes on
+  from there.
 - **Check my changes**: it looks for mistakes in all that has changed, and you stay
   where you are. It is told not to change any file.
-- **Do another task**: it opens, and you tell it what to do. It knows what the
-  rest of your work is about.
+- **Do another task**: you tell it what to do, and the tool you come from goes on.
+  It knows what the rest of your work is about.
 
-On your way back you can bring its answer with you. If a tool in the background is
-done or needs you, the line at the bottom says so.
+On your way back you can bring its answer with you. The line at the bottom shows what
+the other tools are doing and for how long, and says when one is done or needs you.
+Click on it, or press `ctrl + space + space`, and you can answer a question without
+leaving the tool you are in. The mouse works in the menus too.
 
 Another model for a tool that is already open? It opens again with that model, and
 your conversation stays. agentglide remembers your choice until you change the
 model in the tool itself.
 
+### Improve a prompt
+
+Type your request in the tool you work in, but do not send it. Press `ctrl + space` and
+choose **Improve what you typed**. Or choose **Improve a prompt** in the menu, also on the
+first screen.
+
+1. Another tool looks at your project. It may not change any file, and it looks on the web
+   only if your request depends on something outside of the project.
+2. If something is open that changes the result, and only you can say it, it asks you:
+   up to three questions, with answers to choose from.
+3. You get a prompt with the goal, the files that it is about, what has to stay as it is,
+   and how to see that it is done. Send it, change it, or let a third tool check it against
+   your words and the project.
+
+Your own words are sent with it, and they count where the two differ. Press `tab` to
+choose who writes the prompt and who checks it. You can go on working meanwhile.
+
+### Auto mode
+
+Turn it on in the menu. It is off until you do.
+
+- **Clear parts go to a model that uses less.** The tool you work in keeps whatever has to
+  be decided. It gives away parts that have nothing left to decide, whatever kind of work
+  they are, and says how hard each one is. They can go to a model from another company.
+  The answer comes back by itself.
+- **Decisions come back.** If a helper meets something that has to be decided, it asks the
+  tool you work in, which knows your whole conversation. That one decides, or asks you.
+- **At a limit, another tool goes on.** You have ten seconds to stop that with any key.
+- **The work comes back.** When the other tool is done, or your limit has ended, the
+  tool you came from goes on. Press `esc` to stay.
+- **You can keep a tool for yourself.** Turn it off under Tools. agentglide then gives it
+  nothing by itself, so its limit is there for what you need it for. You can still choose
+  it whenever you like.
+
+agentglide chooses the model without asking one. It looks at what each model is good
+at, what it costs, how long the work is, what is left of each limit and when that starts
+again, and how such work went before. The card in the menu shows the kinds of work in this
+project and who would do each of them now. You can choose the tool for each kind yourself.
+
+You see every helper in the menu and at the bottom, and you can go there and stop it.
+Each tool asks for permission as you have set it there. Codex and Antigravity start to
+give work away when you open them after you turned it on; Claude Code does so at once.
+
+### Summary
+
+The menu also has a summary: what each tool did now, today or in the last 7 days, how long
+it took, and how much of your limit it used. If two were running on the same limit, it
+shows tokens. It comes from the tools' own files, so making it uses nothing.
+
+### Commands
+
 | Command | What it does |
 | --- | --- |
+| `agentglide summary` | what was done today in this folder and what it used; `agentglide summary all` for the last 7 days everywhere |
 | `agentglide claude` (or `codex`, `agy`) | open a tool directly; options after `--` go to it |
 | `agentglide from claude` | go on with your last Claude Code session here in another tool |
 | `agentglide brief` | print the record of your last session here |
@@ -104,6 +171,12 @@ Settings, or with `AGENTGLIDE_KEY=ctrl+g`.
 - That tool reads the record, and so the company behind it gets it. Text that looks
   like a key or password is taken out, but a pattern can miss one. Press `p` to
   read it first.
+- In auto mode, the company behind a helper gets the part of the work that your tool
+  writes down for it, and what the helper reads in your folder.
+- When a tool improves a prompt, the company behind it gets your words, the record of the
+  work before it, and what it reads in your folder.
+- For the summary it keeps your requests in short, times, tokens and the end of each
+  answer in `~/.agentglide/work`, only on your computer, for about three months.
 - It does not change the settings of any tool. What it needs is passed along for
   one run. It has no server.
 - To show later what changed, it saves the state of your files as an unnamed tree
@@ -154,9 +227,16 @@ left of each.
   its models.
 - `host.go`: runs the tools and passes the keys on. `vt.go`: what each tool shows.
   `display.go`: what your terminal shows of it. `keys.go`: the keys.
-- `work.go`: moves work between the tools. `brief.go`: writes the records.
-- `menu.go`, `screens.go`, `settings.go`: the menus. `status.go`, `codex.go`: what the
-  tools report. `state.go`: what is kept.
+- `work.go`: moves work between the tools. `auto.go`: takes it back when a tool is done.
+  `brief.go`: writes the records.
+- `share.go`: gives parts of the work away in auto mode. `scope.go`: what kinds of work
+  there are in a project. `route.go`: chooses who gets a part, and holds what is known of
+  each model. `stats.go`: what was done and used.
+- `wish.go`: makes a prompt clear. `advice.go`: what the menu suggests. `peek.go`: answers
+  a tool's question from another one.
+- `menu.go`, `screens.go`, `settings.go`: the menus. `pictures.go`: the lines, bars and
+  switches in them. `field.go`: where you write.
+- `status.go`, `codex.go`: what the tools report. `state.go`: what is kept.
 
 `go build -o bin/agentglide .` builds it, with Go 1.26. `go test -race .` plays
 all three tools itself, so it needs no accounts. `release/build.sh` makes

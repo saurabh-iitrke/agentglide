@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-const version = "0.3.1"
+const version = "0.4.0"
 
 const usageText = `agentglide: Claude Code, Codex and Antigravity in one terminal tab
 
@@ -21,6 +21,8 @@ const usageText = `agentglide: Claude Code, Codex and Antigravity in one termina
   agentglide from claude [codex]  go on with your last Claude Code session here,
                                   in the tool you name or choose
   agentglide brief [claude]       print the record of your last session here
+  agentglide summary [all]        what was done today in this folder, and what it
+                                  used; all: in the last 7 days, everywhere
   agentglide switch               open the menu from inside a tool: type
                                   !agentglide switch in Claude Code
   agentglide version
@@ -28,7 +30,8 @@ const usageText = `agentglide: Claude Code, Codex and Antigravity in one termina
 While you work:
 
   ctrl + space                    opens the menu: another tool can continue your
-                                  work, check your changes, or do another task
+                                  work, check your changes, do another task, or
+                                  make a clear prompt of what you have typed
   ctrl + space + space            jumps to your other tool: keep holding ctrl and
                                   press space twice
   m                               in the menu: the model and effort of a tool
@@ -56,18 +59,16 @@ func run(args []string) int {
 	}
 	inside := setting("RUN")
 	switch verb {
-	case "_status", "_hook":
-		if len(args) == 3 && toolByName(args[1]) != nil {
-			if verb == "_hook" {
-				runHook(toolByName(args[1]), args[2])
-			} else {
-				runStatus(toolByName(args[1]), args[2])
+	case "_status", "_hook", "_tools":
+		if len(args) == 3 && toolByID(args[1]) != nil {
+			switch t := toolByID(args[1]); verb {
+			case "_hook":
+				runHook(t, args[2])
+			case "_status":
+				runStatus(t, args[2])
+			default:
+				serve(t, args[2])
 			}
-		}
-		return 0
-	case "_codex":
-		if len(args) == 2 {
-			runCodex(args[1])
 		}
 		return 0
 	case "help", "-h", "--help":
@@ -76,6 +77,32 @@ func run(args []string) int {
 	case "version", "-v", "--version":
 		fmt.Println(app + " " + version)
 		return 0
+	case "summary":
+		wd, _ := os.Getwd()
+		if real, err := filepath.EvalSymlinks(wd); err == nil {
+			wd = real
+		}
+		fmt.Print(printSummary(wd, len(args) > 1 && args[1] == "all"))
+		return 0
+	case "share", "answers", "decide", "ask":
+		if inside == "" || !exists(inside) {
+			return fail("this works only inside a tool that %s has opened", app)
+		}
+		text, code := "", 0
+		switch self, _ := os.Executable(); {
+		case verb == "answers":
+			text = answersCommand(self, inside, setting("TOOL"))
+		case verb == "decide" && len(args) > 2:
+			text = asCommand(self, decide(inside, setting("TOOL"), args[1], strings.Join(args[2:], " ")))
+		case verb == "ask" && len(args) > 1:
+			text = askLead(inside, partOf(inside, setting("TOOL")), strings.Join(args[1:], " "), func() {})
+		case verb == "share":
+			text, code = shareCommand(self, inside, setting("TOOL"), args[1:])
+		default:
+			return fail("this needs some text after it")
+		}
+		fmt.Println(text)
+		return code
 	case "switch":
 		if inside == "" || !exists(inside) {
 			return fail("this works only inside a tool that %s has opened", app)
@@ -150,7 +177,9 @@ func run(args []string) int {
 		return fail("%v", err)
 	}
 	dropOldLetters()
+	dropOldWork()
 	h := newHost(dir, self, cwd, extra)
+	h.showAuto()
 	begin := h.home
 	switch {
 	case past != nil:
@@ -178,6 +207,8 @@ func run(args []string) int {
 	return code
 }
 
+const runName = "run-"
+
 // newRun makes the folder where the tools report to this run, and removes the
 // ones that runs which were killed have left behind.
 func newRun() (string, error) {
@@ -185,11 +216,11 @@ func newRun() (string, error) {
 	if err := os.MkdirAll(runs, 0o700); err != nil {
 		return "", err
 	}
-	old, _ := filepath.Glob(filepath.Join(runs, "run-*"))
+	old, _ := filepath.Glob(filepath.Join(runs, runName+"*"))
 	for _, d := range old {
 		if st, err := os.Stat(d); err == nil && time.Since(st.ModTime()) > 14*24*time.Hour {
 			os.RemoveAll(d)
 		}
 	}
-	return os.MkdirTemp(runs, "run-")
+	return os.MkdirTemp(runs, runName)
 }

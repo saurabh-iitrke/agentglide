@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,8 +9,8 @@ import (
 )
 
 // Codex takes a custom status line from an MCP server: it reads a resource once
-// a second and sends its own state along. agentglide is that server. The model is
-// not shown anything of it.
+// a second and sends its own state along. agentglide is that server, see serve. The model
+// is not shown anything of the line.
 
 const codexTool, codexURI = "status", "ui://" + app + "/footer"
 
@@ -43,52 +42,16 @@ type codexState struct {
 	} `json:"thread"`
 }
 
-// runCodex answers Codex's requests until it closes the connection.
-func runCodex(run string) {
-	var c codexFooter
-	c.run = run
-	eachLine(os.Stdin, func(b []byte) {
-		var q struct {
-			ID     json.RawMessage
-			Method string
-			Params struct {
-				URI  string
-				Meta map[string]json.RawMessage `json:"_meta"`
-			}
-		}
-		if json.Unmarshal(b, &q) != nil || q.ID == nil {
-			return
-		}
-		answer := object{"jsonrpc": "2.0", "id": q.ID}
-		switch q.Method {
-		case "initialize":
-			answer["result"] = object{"protocolVersion": "2025-06-18", "capabilities": object{"tools": object{}, "resources": object{}},
-				"serverInfo": object{"name": app, "version": version}}
-		case "ping":
-			answer["result"] = object{}
-		case "tools/list":
-			answer["result"] = object{"tools": []object{{"name": codexTool, "title": app, "description": "The status line.",
-				"inputSchema": object{"type": "object", "properties": object{}},
-				"_meta": object{"ui": object{"visibility": []string{"app"}},
-					"openai/ui": object{"entrypoints": []object{{"type": "statusline", "resourceUri": codexURI}}}}}}}
-		case "tools/call":
-			answer["result"] = object{"content": []object{{"type": "text", "text": "This is only a status line."}}}
-		case "resources/list":
-			answer["result"] = object{"resources": []object{{"name": "footer", "uri": codexURI, "mimeType": "application/json"}}}
-		case "resources/templates/list":
-			answer["result"] = object{"resourceTemplates": []object{}}
-		case "resources/read":
-			var s codexState
-			json.Unmarshal(q.Params.Meta["com.openai/codex-statusline-state"], &s)
-			answer["result"] = object{"contents": []object{{"uri": codexURI, "mimeType": "application/json", "text": encode(c.footer(s))}}}
-		default:
-			answer["error"] = object{"code": -32601, "message": "Method not found"}
-		}
-		fmt.Println(encode(answer))
-	})
+// codexStatusTool is what makes Codex show the resource as its status line.
+func codexStatusTool() object {
+	return object{"name": codexTool, "title": app, "description": "The status line.",
+		"inputSchema": object{"type": "object", "properties": object{}},
+		"_meta": object{"ui": object{"visibility": []string{"app"}},
+			"openai/ui": object{"entrypoints": []object{{"type": "statusline", "resourceUri": codexURI}}}}}
 }
 
 type codexFooter struct {
+	tool          *Tool
 	run, id, path string
 	size          int64
 }
@@ -101,8 +64,8 @@ func (c *codexFooter) footer(s codexState) any {
 			u.Windows = codexWindows(l.Primary, l.Secondary)
 		}
 	}
-	u = reported(c.run, codex, u)
-	noteModel(c.run, codex, inUse{use{s.Thread.Model.ID, s.Thread.Model.Reasoning}, s.Thread.Model.Name})
+	u = reported(c.run, c.tool, u)
+	noteModel(c.run, c.tool, inUse{use{s.Thread.Model.ID, s.Thread.Model.Reasoning}, s.Thread.Model.Name})
 	c.follow(s, u)
 	return codexText(codexOwn(s))
 }
@@ -118,15 +81,15 @@ func (c *codexFooter) follow(s codexState, u Usage) {
 			return
 		}
 		c.id, c.path, c.size = s.Thread.ID, found[0], 0
-		saveSession(c.run, codex, SessionRef{c.id, c.path})
+		saveSession(c.run, c.tool, SessionRef{c.id, c.path})
 	}
 	st, err := os.Stat(c.path)
 	if err != nil || st.Size() == c.size || s.Thread.Agent.State != "ready" {
 		return
 	}
 	c.size = st.Size()
-	if t, err := codex.ReadTail(c.path, period{}); err == nil && t.Refused {
-		noteRefusal(c.run, codex, c.path, u)
+	if t, err := c.tool.ReadTail(c.path, period{}); err == nil && t.Refused {
+		noteRefusal(c.run, c.tool, c.path, u)
 	}
 }
 

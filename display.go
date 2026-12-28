@@ -28,6 +28,8 @@ type display struct {
 	filled     int    // how many lines of the main screen the shell has filled
 	foot       string // the line at the bottom, as it was drawn
 	over       []string
+	cardTop    int // where the card begins
+	cardLeft   int
 	theme
 }
 
@@ -381,6 +383,7 @@ func (d *display) lay(v *vt, card []string, w int, foot []span) {
 		v = newVT(d.cols, d.rows)
 	}
 	top, left := max(0, (d.rows-len(card))/2), max(0, (d.cols-w)/2)
+	d.cardTop, d.cardLeft = top, left
 	for y := range d.over {
 		var l []cell
 		if y < v.rows {
