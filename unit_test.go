@@ -755,7 +755,7 @@ func TestScreensFit(t *testing.T) {
 	}}
 	last.remake()
 	lines, _ := last.draw(h.tty.theme, 66, 40)
-	has(t, sgr.ReplaceAllString(strings.Join(lines, "\n"), ""), "●  Codex   GPT-6 · high ", "▇▇▇▇▁▁▁▁╸  50%")
+	has(t, sgr.ReplaceAllString(strings.Join(lines, "\n"), ""), "●  Codex   GPT-6 · high ", "⠶⠶⠶⠶⠤⠤⠤⠤   50%")
 	// The levels have room next to a long name.
 	last = &card{rows: func() []row { return []row{{mark: "✓", label: "A name of many words (Team)", right: "50%"}} },
 		scale: func() (string, []string, int) { return "Effort", efforts[2:7], 1 }}
@@ -768,7 +768,7 @@ func TestScreensFit(t *testing.T) {
 func TestWhatCardsSay(t *testing.T) {
 	h, cards := everyCard(t)
 	for name, want := range map[string][]string{
-		"menu": {"agentglide", "/tmp  │", "│ ● Claude Code        │", "│ you are here         │", "│  ▍    7% left      ╸ │", "┃ ● Antigravity        ┃", "┃ needs you            ┃", "50% left      ╸ ┃", "│ ● Codex", "│ back on ",
+		"menu": {"agentglide", "/tmp  │", "│ ● Claude Code        │", "│ you are here         │", "⠶⠤⠤⠤⠤⠤⠤⠤⠤⠤   7% left │", "┃ ● Antigravity        ┃", "┃ needs you            ┃", "50% left ┃", "│ ● Codex", "│ back on ",
 			"Improve a prompt    Auto mode off    Settings", "← → ↑ ↓ move   enter choose   m model   esc close"},
 		"start":                 {"Start something new", "7% left", "Improve a prompt    Auto mode off", "Settings", "esc quit"},
 		"menu, helper":          {"│ helps Claude Code    │", "Working for Claude Code\n", "●  tests for the cart   Codex, GPT-6.2-Sol", "✓●○  1:", "Summary"},
@@ -786,7 +786,7 @@ func TestWhatCardsSay(t *testing.T) {
 		"one of them":           {"Plan it", "Tool        Claude Code, Big 6", "For         Codex\n", "Limit used  4% of its 5-hour limit", "Changed     2 files"},
 		"settings":              {"Menu key", "ctrl + space", "Share project rules", "━━● on", "Sound", "●── off"},
 		"prompt": {"Improve a prompt", "Your request becomes a clear prompt before any work begins.", "│ make the shop search better", "│ ● Codex              │  │ ○ Nobody             │  │ ● Claude Code", "│ makes it clear       │─▸│ checks it            │─▸│ does the work",
-			"│ GPT-6.2-Sol · medium │", "80% left  ▎   ╸ │", "enter make it clear   ↓ choose who does it   esc back"},
+			"│ GPT-6.2-Sol · medium │", "80% left │", "enter make it clear   ↓ choose who does it   esc back"},
 		"prompt, who writes":      {"Who makes your prompt clear?", "▌ ✓  agentglide chooses   Codex now, nobody else can", "●  Claude Code", "●  Codex                GPT-6.2-Sol · medium", "80% left", "●  Antigravity", "enter choose   esc back"},
 		"prompt, its model":       {"Model for Codex", "Only to make prompts clear.", "▌ ✓  GPT-6.2-Sol", "GPT-6.3-Astra", "Effort", "medium", "← → effort"},
 		"prompt, who checks":      {"Who checks your prompt?", "▌ ✓  Nobody        you read it yourself", "●  Codex         makes it clear now"},
@@ -857,54 +857,49 @@ func contrast(a, b colour) float64 {
 	return max(light(a), light(b)) / min(light(a), light(b))
 }
 
-// A battery is full as far as the limit still goes, and its number can be read in the full
-// part as well as in the empty one.
-func TestBattery(t *testing.T) {
-	const body = 17
-	looks := []theme{{fg: direct | 0xd5d9e0, bg: direct | 0x16181d, deep: true}, {fg: direct | 0xffffff, bg: direct | 0x282c34, deep: true},
-		{fg: direct | 0x1d1f21, bg: direct | 0xffffff, deep: true}, {fg: direct | 0xd5d9e0, bg: direct | 0x16181d}, {deep: true}, {}}
-	for _, look := range looks {
-		before := 0.
-		for left := 0.; left <= 100; left += .5 {
-			v, number := newVT(body+1, 1), fmt.Sprintf("%.0f%% left", left)
-			v.write([]byte(look.write(look.ground(.11), look.battery(left, number, body+1), body+1)), nil)
-			line, is, filled := v.grid[mainScreen][0], look.charge(left), 0.
-			if got := v.text(mainScreen); strings.Count(got, number) != 1 || line[body].text != "╸" {
-				t.Fatalf("%v%%: it says %q", left, got)
+// As many dots have a colour as the limit still goes, and they can be seen on any ground.
+func TestGauge(t *testing.T) {
+	const w = 10
+	for _, look := range []theme{{fg: direct | 0xd5d9e0, bg: direct | 0x16181d, deep: true}, {fg: direct | 0xffffff, bg: direct | 0x282c34, deep: true},
+		{fg: direct | 0x1d1f21, bg: direct | 0xffffff, deep: true}, {fg: direct | 0xffffff, bg: direct | 0x282c34}, {fg: direct | 0x1d1f21, bg: direct | 0xffffff}, {deep: true}, {}} {
+		colours := map[colour]bool{}
+		for left := 0.; left <= 100; left++ {
+			v := newVT(w, 1)
+			v.write([]byte(look.write(look.ground(.11), look.gauge(left, w), w)), nil)
+			line := v.grid[mainScreen][0]
+			is, n := line[0].pen, 0
+			for n < w && line[n].pen == is {
+				n++
 			}
-			for _, c := range line[:body] {
-				if edge := strings.Index("▏▎▍▌▋▊▉", c.text); edge >= 0 && c.pen.fg == is {
-					filled += float64(edge/len("▏")+1) / 8
-				} else if c.pen.bg == is {
-					filled++
-				}
-				if c.pen.bg != 0 && c.pen.fg != 0 && c.pen.fg != is && contrast(c.pen.fg, c.pen.bg) < 4.5 {
-					t.Fatalf("%v%% left on %+v: %q stands out only %.1f to 1", left, look, c.text, contrast(c.pen.fg, c.pen.bg))
-				}
+			if want := max(1, int(math.Round(left/100*w))); left > 0 && n != want {
+				t.Fatalf("%v%% left on %+v: %d dots have the colour, want %d", left, look, n, want)
 			}
-			if d := math.Abs(filled - left/100*body); d > .6 || filled < before || filled == 0 {
-				t.Fatalf("%v%% left on %+v: %v of %d columns are full, before it were %v", left, look, filled, body, before)
+			if got := strings.Trim(v.text(mainScreen), "⠶\n"); look.known() && got != "" {
+				t.Fatalf("%v%% left: %q besides the dots", left, got)
 			}
-			before = filled
-			small := look.smallBattery(left, 8)
-			if n := strings.Count(small[0].text, "▇"); math.Abs(float64(n)-left/100*8) > pick(left < 7, 1, .5) || wide(small) != 9 {
-				t.Fatalf("%v%% left: %q", left, small)
+			if left > 0 {
+				colours[is.fg] = true
+			}
+			if by := contrast(is.fg, is.bg); left > 0 && look.known() && by < 3 {
+				t.Fatalf("%v%% left on %+v: the dots stand out only %.1f to 1", left, look, by)
 			}
 		}
+		if len(colours) != 3 {
+			t.Errorf("on %+v it has %d colours, want one each for much, little and almost nothing", look, len(colours))
+		}
 	}
-	for left, want := range map[float64]colour{0: 0xff453a, 10: 0xff453a, 11: 0xffcc00, 30: 0xffcc00, 31: 0x34c759, 100: 0x34c759} {
-		if got := looks[0].charge(left); got != direct|want {
-			t.Errorf("%v%% left is #%06x, want #%06x", left, got-direct, want)
+	for left, want := range map[float64]colour{10: 0xff6961, 11: 0xffd60a, 30: 0xffd60a, 31: 0x30d158} {
+		look := theme{fg: direct | 0xffffff, bg: direct | 0x282c34, deep: true}
+		if got := look.gauge(left, w)[0].style; got != (pen{fg: direct | want}).style() {
+			t.Errorf("%v%% left has the colour %s, want #%06x", left, got, want)
 		}
 	}
 	noColor = true
 	defer func() { noColor = false }()
-	v := newVT(body+1, 1)
-	v.write([]byte(theme{}.write("", theme{}.battery(50, "50% left", body+1), body+1)), nil)
-	for i, c := range v.grid[mainScreen][0] {
-		if c.pen.bits&reverse != 0 != (i < 9) || c.pen.fg|c.pen.bg != 0 {
-			t.Errorf("without colours column %d is %q, %+v", i, c.text, c.pen)
-		}
+	v := newVT(w, 1)
+	v.write([]byte(theme{}.write("", theme{}.gauge(40, w), w)), nil)
+	if got := strings.TrimSpace(v.text(mainScreen)); got != "⠶⠶⠶⠶⠤⠤⠤⠤⠤⠤" {
+		t.Errorf("without colours it is %q", got)
 	}
 }
 

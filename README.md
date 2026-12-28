@@ -245,8 +245,8 @@ left of each.
   each model. `stats.go`: what was done and used.
 - `wish.go`: makes a prompt clear. `advice.go`: what the menu suggests. `peek.go`: answers
   a tool's question from another one.
-- `menu.go`, `screens.go`, `settings.go`: the menus. `pictures.go`: the lines,
-  batteries and switches in them. `field.go`: where you write.
+- `menu.go`, `screens.go`, `settings.go`: the menus. `pictures.go`: the lines, bars and
+  switches in them. `field.go`: where you write.
 - `status.go`, `codex.go`: what the tools report. `state.go`: what is kept.
 
 `go build -o bin/agentglide .` builds it, with Go 1.26. `go test -race .` plays

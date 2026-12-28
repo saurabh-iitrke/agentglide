@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-const version = "0.4.1"
+const version = "0.4.2"
 
 const usageText = `agentglide: Claude Code, Codex and Antigravity in one terminal tab
 

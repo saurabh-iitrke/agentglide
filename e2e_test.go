@@ -155,8 +155,8 @@ func (s *screen) send(keys string)    { s.pty.WriteString(keys) }
 const menuKey = "\x00"
 
 // chosen is where the cursor of a card is: on a box, on a line, or on words between
-// others. A battery can end in the same half block, with its number or its tip after it.
-var chosen = regexp.MustCompile(`┃ ● (.+?)\s+┃|▌(?: [├└])?(?: ?[●◷✓✦])?\s*([^\s\d╸].*?)(?:  |│)`)
+// others.
+var chosen = regexp.MustCompile(`┃ ● (.+?)\s+┃|▌(?: [├└])?(?: ?[●◷✓✦])?\s*(.+?)(?:  |│)`)
 
 func (s *screen) at() string {
 	if m := chosen.FindStringSubmatch(s.text()); m != nil {

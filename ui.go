@@ -25,8 +25,6 @@ const (
 	red    = "31"
 	green  = "32"
 	yellow = "33"
-
-	reversed = "1;7" // bold too, for terminals without colours
 )
 
 // span is a piece of text in one style.

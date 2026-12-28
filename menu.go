@@ -423,7 +423,7 @@ func (r row) spans(t theme, in, mark, label int, here bool) []span {
 	end := r.end
 	if end == nil {
 		if text := r.right; r.bar {
-			end = append(t.smallBattery(r.left, 8), span{"", fmt.Sprintf("%4.0f%%%s", r.left, text)})
+			end = append(t.gauge(r.left, 8), span{"", fmt.Sprintf("%5.0f%%%s", r.left, text)})
 		} else {
 			end = []span{{pick(r.soft || r.off && !r.plain, faint, ""), text}}
 		}
@@ -575,10 +575,10 @@ func (t theme) write(ground string, spans []span, w int) string {
 		style := pick(s.style == "", "", ";"+s.style)
 		if s.style == faint {
 			style = t.shade(.62)
-		} else if noColor && s.style != bold && s.style != reversed {
+		} else if noColor && s.style != bold {
 			style = ""
 		}
-		fmt.Fprintf(&b, "\x1b[0%s%sm%s", ground, style, text)
+		fmt.Fprintf(&b, "\x1b[0%s%sm%s", style, ground, text)
 		n += width(text)
 	}
 	fmt.Fprintf(&b, "\x1b[0%sm%s", ground, strings.Repeat(" ", max(0, w-n)))
