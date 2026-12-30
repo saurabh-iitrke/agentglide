@@ -29,21 +29,27 @@ type wish struct {
 	kids   [2]*child // they stay open until it is sent, for changes
 	done   [2]bool
 	doing  *errand
-	text   string     // the prompt, as it is now
-	fixes  string     // what the check has changed
-	asks   []question // what only the user can say
-	said   []string   // and what they have said
-	loose  bool       // which is not in the prompt yet
-	own    bool       // they have changed the prompt since
-	why    string     // the last step did not work, and this is the reason
-	quiet  bool       // whoever has asked for a step shows what comes of it
-	card   *card      // where it is shown
+	text   string      // the prompt, as it is now
+	fixes  string      // what the check has changed
+	asks   []*question // what only the user can say
+	own    bool        // they have changed the prompt since
+	why    string      // the last step did not work, and this is the reason
+	quiet  bool        // whoever has asked for a step shows what comes of it
+	card   *card       // where it is shown
 }
 
+// question is one for the user. They can answer it again as long as the prompt is not
+// sent.
 type question struct {
 	text    string
-	answers []string
+	answers []string // to choose from
+	said    string   // what they have answered
+	told    string   // what the writer has heard of that
+	used    string   // and what the prompt goes by now
 }
+
+// loose is whether the prompt does not go by the user's answer yet.
+func (q *question) loose() bool { return q.said != "" && q.said != q.used }
 
 const (
 	wishWords = iota // the user writes
@@ -71,6 +77,16 @@ func (w *wish) says() string {
 func (w *wish) face() *Tool { return pick(w.lead == nil, w.way[0], w.lead) }
 
 func (w *wish) has(c *child) bool { return w != nil && c != nil && slices.Contains(w.kids[:], c) }
+
+// open is the first question without an answer, or how many there are.
+func (w *wish) open() int {
+	if i := slices.IndexFunc(w.asks, func(q *question) bool { return q.said == "" }); i >= 0 {
+		return i
+	}
+	return len(w.asks)
+}
+
+func (w *wish) loose() bool { return slices.ContainsFunc(w.asks, (*question).loose) }
 
 // pending is whether a prompt waits for the user, with no open tool that stands for it.
 // Something that o asks comes first.
@@ -470,6 +486,9 @@ func (h *Host) hire(w *wish, i int, letter string) {
 	whole := letter
 	if i == 0 && w.text != "" {
 		whole = w.task("change a prompt for "+w.who()+" that was made from a rough request of the user's.") + letter
+		for _, q := range w.asks {
+			q.told = q.said
+		}
 	}
 	if k := w.kids[i]; k != nil && !k.ended && k.then == nil && k.errand != nil {
 		k.errand.Task = whole // in case another one has to finish this
@@ -525,13 +544,14 @@ func inside(part *regexp.Regexp, s string) string {
 }
 
 // questions reads what the writer wants to know. More than three help nobody.
-func questions(s string) (out []question) {
+func questions(s string) (out []*question) {
 	for _, l := range strings.Split(inside(asksIn, s), "\n") {
 		if m := asksLine.FindStringSubmatch(l); m != nil {
-			out = append(out, question{text: strings.Trim(number.ReplaceAllString(m[1], ""), "*")})
+			out = append(out, &question{text: strings.Trim(number.ReplaceAllString(m[1], ""), "*")})
 		} else if m := itemLine.FindStringSubmatch(l); m != nil && len(out) > 0 && len(out[len(out)-1].answers) < 4 {
-			q := &out[len(out)-1]
+			q := out[len(out)-1]
 			q.answers = append(q.answers, short(strings.Trim(m[1], "*"), 60))
+			q.used = q.answers[0]
 		}
 	}
 	return out[:min(3, len(out))]
@@ -559,12 +579,17 @@ func (h *Host) heard(w *wish, i int, c *child, said string) {
 			w.fixes = Redact(clean(inside(changesIn, said)))
 			break
 		}
-		w.loose = false
-		if w.asks, w.said, w.fixes = questions(clean(said)), nil, ""; len(w.asks) > 0 {
-			w.stage = wishAsks
-		} else {
-			w.forward(h)
+		w.fixes = ""
+		w.asks = slices.DeleteFunc(w.asks, func(q *question) bool { return q.said == "" }) // they were about the prompt before
+		for _, q := range w.asks {
+			q.used = pick(q.told == "", q.used, q.told)
 		}
+		for _, q := range questions(clean(said)) {
+			if !slices.ContainsFunc(w.asks, func(o *question) bool { return o.text == q.text }) { // nobody has to answer twice
+				w.asks = append(w.asks, q)
+			}
+		}
+		w.goOn(h)
 	case c == nil: // said is the reason
 		w.why = pick(said == "", who+" did not finish.", said)
 	default:
@@ -572,7 +597,7 @@ func (h *Host) heard(w *wish, i int, c *child, said string) {
 	}
 	if text == "" {
 		if w.stage = wishWords; w.text != "" {
-			w.stage, w.done[0] = wishReady, true
+			w.stage, w.done[0] = pick(w.open() < len(w.asks), wishAsks, wishReady), true
 			w.why += pick(i == 0, " This is the prompt from before.", " So the prompt is not checked.")
 		}
 	}
@@ -587,22 +612,47 @@ func (h *Host) heard(w *wish, i int, c *child, said string) {
 	} else {
 		h.say(yellow, "Your prompt is not ready: %s", w.why)
 	}
-	if h.set.Sound && !shown {
+	if h.set.Sound && !shown && w.stage != wishWorks {
 		h.tty.add("\a")
 	}
 }
 
-// forward gives a clear prompt to the one who checks it, if the user wants that.
-func (w *wish) forward(h *Host) {
-	if w.way[1] != nil && !w.done[1] {
+// goOn takes the next step: a question for the user, or their answers for the writer if
+// the prompt does not go by them yet, or the check if they want one.
+func (w *wish) goOn(h *Host) {
+	switch w.stage = wishReady; {
+	case w.open() < len(w.asks):
+		w.stage = wishAsks
+	case w.loose():
+		w.done[1] = false
+		h.hire(w, 0, w.answersLetter())
+	case w.way[1] != nil && !w.done[1]:
 		h.hire(w, 1, w.checkLetter())
 	}
+}
+
+// reply takes in what the user says to a question, also when they have answered it
+// before.
+func (h *Host) reply(w *wish, q *question, answer string) {
+	if answer != q.said {
+		q.said = answer
+		switch {
+		case w.stage != wishWorks:
+			w.goOn(h)
+		case w.at == 1: // a check that goes by the answer before helps nobody any more
+			h.cancel(w.doing)
+			w.kids[1] = nil
+			w.goOn(h)
+		} // the writer gets it as soon as it is done with what it has
+	}
+	h.wished()
 }
 
 // forget closes the tools that have worked on it.
 func (h *Host) forget() {
 	w := h.wish
 	h.wish = nil
+	h.cancel(w.doing)
 	for _, k := range w.kids {
 		if k != nil && !k.ended && k.then == nil {
 			h.drop(k)
@@ -632,7 +682,8 @@ func (h *Host) wished() {
 	case wishWorks:
 		h.beingDone(w, c)
 	case wishAsks:
-		h.toAnswer(w, c)
+		c.title = w.way[0].Name + " asks you"
+		h.toAnswer(w, c, w.open())
 	default:
 		h.toSend(w, c)
 	}
@@ -656,7 +707,11 @@ func quoted(words string) func(in int) []string {
 func (h *Host) beingDone(w *wish, c *card) {
 	c.esc = "close"
 	c.page = quoted(w.rough)
+	c.side = w.back(h)
 	c.rows = func() (out []row) {
+		if c.sub = nil; w.at == 0 && slices.ContainsFunc(w.asks, func(q *question) bool { return q.said != q.told }) {
+			c.sub = []string{"Your new answer goes in next."}
+		}
 		k := h.doer(w.doing)
 		if k != nil {
 			h.takes(w, w.at, k)
@@ -666,41 +721,25 @@ func (h *Host) beingDone(w *wish, c *card) {
 		if k != nil && k.asksNow() {
 			out = append(out, row{mark: "●", tone: k.tool.Colour, label: "Answer " + k.tool.Name, note: "it asks you something", hot: true, pick: func() { h.glance(k) }})
 		}
-		return append(out, row{label: pick(h.front == nil, "Back to the start", "Go on working"), note: "you hear when it is ready", pick: h.away},
+		out = append(out, row{label: pick(h.front == nil, "Back to the start", "Go on working"), note: "you hear when it is ready", pick: h.away},
 			row{label: "Stop it", note: "nothing is sent", pick: func() {
 				h.forget()
 				h.away()
 			}})
+		return append(out, w.given(h, "Your answers", h.wished)...)
 	}
 }
 
-// toAnswer is one question for the user.
-func (h *Host) toAnswer(w *wish, c *card) {
-	i := len(w.said)
-	q, who := w.asks[i], w.way[0].Name
-	next := func(answer string) {
-		if w.said = append(w.said, answer); len(w.said) < len(w.asks) {
-			h.wished()
-			return
+// toAnswer is question i for the user, to answer it or to answer it again.
+func (h *Host) toAnswer(w *wish, c *card, i int) {
+	q, from := w.asks[i], h.wished
+	if q.said != "" {
+		from = c.close
+		c.first = func(list []row) int {
+			return max(0, slices.IndexFunc(list, func(r row) bool { return r.mark == "✓" }))
 		}
-		// What the writer has taken already needs no second round.
-		w.stage = wishReady
-		if other := func() bool {
-			for i, q := range w.asks {
-				if len(q.answers) == 0 || q.answers[0] != w.said[i] {
-					return true
-				}
-			}
-			return false
-		}(); other {
-			w.loose = true
-			h.hire(w, 0, w.answersLetter())
-		} else {
-			w.forward(h)
-		}
-		h.wished()
 	}
-	c.title, c.corner = who+" asks you", pick(len(w.asks) > 1, fmt.Sprintf("%d of %d", i+1, len(w.asks)), "")
+	c.corner = pick(len(w.asks) > 1, fmt.Sprintf("%d of %d", i+1, len(w.asks)), "")
 	c.page = func(in int) (out []string) {
 		for _, l := range wrap(q.text, in) {
 			out = append(out, strong(l))
@@ -708,12 +747,84 @@ func (h *Host) toAnswer(w *wish, c *card) {
 		return out
 	}
 	c.rows = func() (out []row) {
+		own := q.said // if it is none of these
 		for j, a := range q.answers {
-			out = append(out, row{label: a, note: pick(j == 0, "suggested", ""), pick: func() { next(a) }})
+			r := row{label: a, note: pick(j == 0, "suggested", ""), pick: func() { h.reply(w, q, a) }}
+			if a == q.said {
+				r.mark, r.tone, own = "✓", green, ""
+			}
+			out = append(out, r)
 		}
-		return append(out, row{label: pick(len(q.answers) == 0, "Write your answer", "Something else"), note: "in your own words", pick: func() {
-			h.write(q.text, "Your answer", "answer", next, h.wished)
-		}})
+		r := row{label: pick(len(q.answers) == 0, "Write your answer", "Something else"), note: "in your own words", pick: func() {
+			h.write(q.text, "Your answer", "answer", func(s string) { h.reply(w, q, s) }, func() { h.show(w, i, from) }).put(own)
+			h.draw()
+		}}
+		if own != "" {
+			r.mark, r.tone, r.note = "✓", green, "“"+short(own, 40)+"”"
+		}
+		if out = append(out, r); q.said == "" {
+			out = append(out, w.given(h, "Your answers", from)...)
+		}
+		return out
+	}
+	switch before, after := i > 0, q.said != "" && i+1 < len(w.asks); {
+	case before && after:
+		c.arrows, c.goes = "← →", "questions"
+	case before:
+		c.arrows, c.goes = "←", fmt.Sprintf("question %d", i)
+	case after:
+		c.arrows, c.goes = "→", fmt.Sprintf("question %d", i+2)
+	}
+	c.side = func(by int) {
+		if i+by >= 0 && i+by <= w.open() {
+			h.show(w, i+by, from)
+		}
+	}
+}
+
+// show goes to question i. One that has an answer can be answered again. After the last
+// one comes what is done with the answers.
+func (h *Host) show(w *wish, i int, from func()) {
+	if i == w.open() {
+		h.wished()
+		return
+	}
+	c := &card{title: "Change your answer", esc: "back", close: from}
+	h.toAnswer(w, c, i)
+	h.open(c)
+}
+
+// given lists what the user has answered, with the way back to each question.
+func (w *wish) given(h *Host, head string, from func()) (out []row) {
+	most := 0
+	for i, q := range w.asks {
+		if q.said != "" {
+			out = append(out, row{mark: fmt.Sprint(i + 1), tone: faint, label: q.text, note: short(q.said, 60), pick: func() { h.show(w, i, from) }})
+			most = max(most, width(out[len(out)-1].note))
+		}
+	}
+	for i := range out { // what they have said matters more here than what they were asked
+		out[i].needs = most
+	}
+	if len(out) > 0 && head != "" {
+		out[0].head, out[0].corner = head, "enter to change"
+	}
+	return out
+}
+
+// answers is the same as a card.
+func (w *wish) answers(h *Host) {
+	h.open(&card{title: "Your answers", enter: "change", esc: "back", close: h.wished, rows: func() []row {
+		return w.given(h, "", func() { w.answers(h) })
+	}})
+}
+
+// back is the way from what comes after the questions to the last of them.
+func (w *wish) back(h *Host) func(by int) {
+	return func(by int) {
+		if n := w.open(); by < 0 && n > 0 {
+			h.show(w, n-1, h.wished)
+		}
 	}
 }
 
@@ -728,6 +839,7 @@ func (h *Host) write(title, hint, enter string, then func(string), back func()) 
 func (h *Host) toSend(w *wish, c *card) {
 	c.title = "Your prompt is ready"
 	c.page = w.page
+	c.side = w.back(h)
 	c.first = h.lastUsed
 	if w.why != "" {
 		c.sub = []string{w.why}
@@ -749,6 +861,13 @@ func (h *Host) toSend(w *wish, c *card) {
 				h.hire(w, 1, w.checkLetter())
 				h.wished()
 			}})
+		}
+		if n := len(w.asks); n > 0 {
+			r := row{label: "Change an answer", note: fmt.Sprintf("you gave %d", n), pick: func() { w.answers(h) }}
+			if n == 1 {
+				r = row{label: "Change your answer", note: "“" + short(w.asks[0].said, 40) + "”", pick: func() { h.show(w, 0, h.wished) }}
+			}
+			out = append(out, r)
 		}
 		out = append(out,
 			row{label: "Change something", note: "say it in your own words", pick: func() {
@@ -803,10 +922,12 @@ func (h *Host) fulfil(t *Tool) {
 	if !w.own { // or their words are older than the prompt
 		m.text += "\n\n" + ownStart + w.rough + ownEnd
 	}
-	if w.loose {
+	if w.loose() {
 		m.text += "\n"
-		for i, a := range w.said {
-			m.text += "\nAsked “" + w.asks[i].text + "”, I say: “" + a + "”"
+		for _, q := range w.asks {
+			if q.loose() {
+				m.text += "\nAsked “" + q.text + "”, I say: “" + q.said + "”"
+			}
 		}
 	}
 	h.ready(t, func() {
@@ -934,21 +1055,30 @@ func (w *wish) letter(h *Host) string {
 func (w *wish) answersLetter() string {
 	s := "The prompt so far:\n\n<prompt>\n" + w.text + "\n</prompt>\n\nYour questions, and what the user has answered:\n"
 	for i, q := range w.asks {
-		s += fmt.Sprintf("\n%d. %s\n%s\n", i+1, q.text, w.said[i])
+		s += fmt.Sprintf("\n%d. %s\n%s", i+1, q.text, q.said) +
+			pick(q.told == "" || q.told == q.said, "", " (the user has changed this, before it was “"+q.told+"”)") + "\n"
 	}
 	return s + "\nWrite the whole prompt again with that, in the same form between <prompt> and </prompt>. Ask nothing more."
 }
 
+// asked tells what the user has answered, all of it or only what the prompt does not go
+// by yet.
+func (w *wish) asked(all bool) (s string) {
+	for _, q := range w.asks {
+		if q.loose() || all && q.said != "" {
+			s += "Asked “" + q.text + "”, the user said: “" + q.said + "”\n\n"
+		}
+	}
+	return s
+}
+
 func (w *wish) changeLetter(s string) string {
-	return "The prompt is now:\n\n<prompt>\n" + w.text + "\n</prompt>\n\nThe user wants this to be different: “" + s + "”\n\n" +
+	return "The prompt is now:\n\n<prompt>\n" + w.text + "\n</prompt>\n\n" + w.asked(false) + "The user wants this to be different: “" + s + "”\n\n" +
 		"Write the whole prompt again with that, in the same form between <prompt> and </prompt>. Ask only if you cannot go on without it."
 }
 
 func (w *wish) checkLetter() string {
-	s := w.task("check a prompt before " + w.who() + " follows it.")
-	for i, a := range w.said {
-		s += "Asked “" + w.asks[i].text + "”, the user said: “" + a + "”\n\n"
-	}
+	s := w.task("check a prompt before "+w.who()+" follows it.") + w.asked(true)
 	return s + "The prompt that " + w.way[0].Name + " has written from it:\n\n<prompt>\n" + w.text + "\n</prompt>\n\n" +
 		"Compare it with the project and with the user's words. Are the files and the commands there, and is what it says about them right? " +
 		"Is a wish of the user's missing, or one in it that they do not have? Would the check at the end show that it is done? " +

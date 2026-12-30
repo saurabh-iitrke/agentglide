@@ -105,7 +105,8 @@ first screen.
 1. Another tool looks at your project. It may not change any file, and it looks on the web
    only if your request depends on something outside of the project.
 2. If something is open that changes the result, and only you can say it, it asks you:
-   up to three questions, with answers to choose from.
+   up to three questions, with answers to choose from. `←` goes back to the question
+   before. You can change every answer until the prompt is sent.
 3. You get a prompt with the goal, the files that it is about, what has to stay as it is,
    and how to see that it is done. Send it, change it, or let a third tool check it against
    your words and the project.

@@ -44,6 +44,7 @@ type errand struct {
 	only  *Tool                       // who has to do it
 	with  use                         // and with what
 	about string                      // what it is, for the summary
+	off   bool                        // nobody needs it any more
 }
 
 // reply is what comes back: first who has it, or why nobody does, and later the
@@ -259,10 +260,21 @@ func (h *Host) drop(c *child) {
 	}
 }
 
+// cancel takes an errand back, also while somebody for it is only being found.
+func (h *Host) cancel(e *errand) {
+	if e == nil {
+		return
+	}
+	e.off = true
+	if c := h.doer(e); c != nil {
+		h.drop(c)
+	}
+}
+
 // give finds somebody for a part of the work.
 func (h *Host) give(e *errand) {
 	lead := toolByID(e.From)
-	if lead == nil && e.then == nil {
+	if e.off || lead == nil && e.then == nil {
 		return
 	}
 	self := func(why string) {

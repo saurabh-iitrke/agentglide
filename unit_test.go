@@ -680,14 +680,30 @@ func everyCard(t *testing.T) (*Host, map[string]*card) {
 	step("prompt, a long act")
 	w.kids[0] = nil
 	w.text, w.done[0], w.stage = "Goal: a search field\nContext: src/Shop.tsx has the list, and it is long enough that this line does not fit on one row of a card\n- like Filter.tsx\nDone when: `npm test` passes", true, wishAsks
-	w.asks = []question{{"Should it also look into the descriptions?", []string{"Yes, names and descriptions", "Only names"}}, {"Which one?", nil}}
+	asks := func(said ...string) {
+		w.asks = []*question{{text: "Should it look into the descriptions?", answers: []string{"Yes, names and descriptions", "Only names"}}, {text: "Which one?"}}
+		for i, s := range said {
+			w.asks[i].said, w.asks[i].told = s, s
+		}
+	}
+	asks()
 	step("prompt, asks")
-	w.said = []string{"Only names"}
+	asks("Only names")
 	step("prompt, asks freely")
+	grab("prompt, one question back", func() { h.card.side(-1) })
+	asks("Only names", "The small one")
+	w.stage = wishWorks
+	step("prompt, at work with answers")
+	w.asks[1].said = "The big one"
+	step("prompt, with a new answer")
 	w.stage, w.done[1], w.fixes = wishReady, true, "- The test file is tests/shop.test.ts\n- Said how an empty field behaves"
 	step("prompt, checked")
 	w.done[1], w.way[1] = false, nil
 	step("prompt, ready")
+	grab("prompt, your answers", h.card.list[2].pick)
+	grab("prompt, another answer", h.card.list[1].pick)
+	w.asks = w.asks[:1]
+	step("prompt, ready with one answer")
 	h.wish = nil
 	front := h.front
 	h.kids, h.front = nil, nil
@@ -756,6 +772,14 @@ func TestScreensFit(t *testing.T) {
 	last.remake()
 	lines, _ := last.draw(h.tty.theme, 66, 40)
 	has(t, sgr.ReplaceAllString(strings.Join(lines, "\n"), ""), "●  Codex   GPT-6 · high ", "⠶⠶⠶⠶⠤⠤⠤⠤   50%")
+	// A long question gives way to the answer.
+	w := wish{asks: []*question{{text: "Which shape should the picture for the invitation have?", said: "Portrait, for WhatsApp"}, {text: "What text?", said: "None"}}}
+	last = &card{rows: func() []row { return w.given(h, "Your answers", nil) }}
+	last.remake()
+	lines, _ = last.draw(h.tty.theme, 58, 40)
+	has(t, sgr.ReplaceAllString(strings.Join(lines, "\n"), ""), "▌ 1  Which shape should…   Portrait, for WhatsApp ", "  2  What text?            None ")
+	lines, _ = last.draw(h.tty.theme, 100, 40)
+	has(t, sgr.ReplaceAllString(strings.Join(lines, "\n"), ""), "▌ 1  Which shape should the picture for the…   Portrait, for WhatsApp ")
 	// The levels have room next to a long name.
 	last = &card{rows: func() []row { return []row{{mark: "✓", label: "A name of many words (Team)", right: "50%"}} },
 		scale: func() (string, []string, int) { return "Effort", efforts[2:7], 1 }}
@@ -787,20 +811,26 @@ func TestWhatCardsSay(t *testing.T) {
 		"settings":              {"Menu key", "ctrl + space", "Share project rules", "━━● on", "Sound", "●── off"},
 		"prompt": {"Improve a prompt", "Your request becomes a clear prompt before any work begins.", "│ make the shop search better", "│ ● Codex              │  │ ○ Nobody             │  │ ● Claude Code", "│ makes it clear       │─▸│ checks it            │─▸│ does the work",
 			"│ GPT-6.2-Sol · medium │", "80% left │", "enter make it clear   ↓ choose who does it   esc back"},
-		"prompt, who writes":      {"Who makes your prompt clear?", "▌ ✓  agentglide chooses   Codex now, nobody else can", "●  Claude Code", "●  Codex                GPT-6.2-Sol · medium", "80% left", "●  Antigravity", "enter choose   esc back"},
-		"prompt, its model":       {"Model for Codex", "Only to make prompts clear.", "▌ ✓  GPT-6.2-Sol", "GPT-6.3-Astra", "Effort", "medium", "← → effort"},
-		"prompt, who checks":      {"Who checks your prompt?", "▌ ✓  Nobody        you read it yourself", "●  Codex         makes it clear now"},
-		"prompt, who works":       {"Who does the work?", "It gets the prompt when it is ready.", "▌ ✓  Claude Code   you are here", "●  Codex"},
-		"prompt, at the start":    {"Say in your own words what you want", "○ You choose", "who does the work", "when it is ready"},
-		"prompt, who works later": {"Who does the work?", "▌ ✓  Decide later   when your prompt is ready", "●  Claude Code"},
-		"prompt, for anyone":      {"Your prompt is ready", "You choose", "Who does the work?", "●  Claude Code", "●  Codex", "●  Antigravity", "Change something   say it in your own words"},
-		"auto mode, at the start": {"Auto mode", "Kinds of work in this project"},
-		"prompt, at work":         {"Codex makes your prompt clear", "“make the shop search better”", "Antigravity", "checks it", "Go on working", "you hear when it is ready", "Stop it"},
-		"prompt, a long act":      {"makes it clear     checks it", "  looks at t…  Gemini Neon        Big 6"},
-		"prompt, asks":            {"Codex asks you", "1 of 2", "Should it also look into the descriptions?", "▌ Yes, names and descriptions   suggested", "Only names", "Something else", "in your own words", "your turn"},
-		"prompt, asks freely":     {"2 of 2", "Which one?", "▌ Write your answer"},
+		"prompt, who writes":            {"Who makes your prompt clear?", "▌ ✓  agentglide chooses   Codex now, nobody else can", "●  Claude Code", "●  Codex                GPT-6.2-Sol · medium", "80% left", "●  Antigravity", "enter choose   esc back"},
+		"prompt, its model":             {"Model for Codex", "Only to make prompts clear.", "▌ ✓  GPT-6.2-Sol", "GPT-6.3-Astra", "Effort", "medium", "← → effort"},
+		"prompt, who checks":            {"Who checks your prompt?", "▌ ✓  Nobody        you read it yourself", "●  Codex         makes it clear now"},
+		"prompt, who works":             {"Who does the work?", "It gets the prompt when it is ready.", "▌ ✓  Claude Code   you are here", "●  Codex"},
+		"prompt, at the start":          {"Say in your own words what you want", "○ You choose", "who does the work", "when it is ready"},
+		"prompt, who works later":       {"Who does the work?", "▌ ✓  Decide later   when your prompt is ready", "●  Claude Code"},
+		"prompt, for anyone":            {"Your prompt is ready", "You choose", "Who does the work?", "●  Claude Code", "●  Codex", "●  Antigravity", "Change something     say it in your own words"},
+		"auto mode, at the start":       {"Auto mode", "Kinds of work in this project"},
+		"prompt, at work":               {"Codex makes your prompt clear", "“make the shop search better”", "Antigravity", "checks it", "Go on working", "you hear when it is ready", "Stop it"},
+		"prompt, a long act":            {"makes it clear     checks it", "  looks at t…  Gemini Neon        Big 6"},
+		"prompt, asks":                  {"Codex asks you", "1 of 2", "Should it look into the descriptions?", "▌ Yes, names and descriptions   suggested", "Only names", "Something else", "in your own words", "your turn"},
+		"prompt, asks freely":           {"2 of 2", "Which one?", "▌ Write your answer   in your own words", "Your answers", "enter to change", "1  Should it look into the descriptions?", "Only names", "↑ ↓ move   ← question 1   enter choose   esc later"},
+		"prompt, one question back":     {"Change your answer", "1 of 2", "Should it look into the descriptions?", "   Yes, names and descriptions   suggested", "▌ ✓  Only names", "   Something else", "↑ ↓ move   → question 2   enter choose   esc back"},
+		"prompt, at work with answers":  {"Codex makes your prompt clear", "▌ Go on working", "Your answers", "Only names", "2  Which one?", "The small one"},
+		"prompt, with a new answer":     {"Your new answer goes in next.", "The big one"},
+		"prompt, your answers":          {"Your answers", "▌ 1  Should it look into the descriptions?   Only names", "2  Which one?", "The big one", "enter change   esc back"},
+		"prompt, another answer":        {"Change your answer", "2 of 2", "Which one?", "▌ ✓  Write your answer   “The big one”", "← question 1   enter choose   esc back"},
+		"prompt, ready with one answer": {"Change your answer        “Only names”"},
 		"prompt, ready": {"Your prompt is ready", "made it clear", "Goal         a search field", "Context      src/Shop.tsx has the list", "             - like Filter.tsx", "Done when    `npm test` passes",
-			"▌ ●  Send it to Claude Code", "it begins at once", "Change something", "Edit the text", "Throw it away", "esc later"},
+			"▌ ●  Send it to Claude Code", "it begins at once", "Change an answer", "you gave 2", "Change something", "Edit the text", "Throw it away", "esc later"},
 		"prompt, checked": {"checked it", "Antigravity has checked it and changed this:", "- The test file is tests/shop.test.ts", "- Said how an empty field behaves"},
 	} {
 		c := cards[name]

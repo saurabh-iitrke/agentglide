@@ -103,7 +103,7 @@ func anyKeys(t *testing.T, seed uint64) {
 			if r.IntN(3) == 0 {
 				s.unset(who, what)
 			} else {
-				s.set(who, what, pick(what == "used", "100", pick(what == "says", secondDraft, "1")))
+				s.set(who, what, pick(what == "used", "100", pick(what == "says", some(firstDraft, secondDraft, firstDraft+"\n====\n"+firstDraft), "1")))
 			}
 		}
 	}

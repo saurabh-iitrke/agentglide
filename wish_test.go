@@ -107,6 +107,126 @@ func TestPromptChecked(t *testing.T) {
 	s.gone("prompt is ready")
 }
 
+// A wrong answer is not the end of it: the user can go back to every question, from the
+// next one, while the writer works with the answers, and when the prompt is ready.
+func TestAnswerGivenAgain(t *testing.T) {
+	t.Parallel()
+	s := opens(place(t), greeted, "claude")
+	draft := func(goal string) string {
+		return strings.Replace(secondDraft, "a search field that finds names", goal, 1)
+	}
+	s.says("codex-helper", firstDraft, draft("the first try"), draft("the second try"), draft("the third try")+
+		"\n<questions>\n1. Should it look into the descriptions too?\n- only names\n</questions>") // which the user has said already
+	s.menu("Improve a prompt")
+	s.see("Say in your own words what you want")
+	s.send("a better search\r")
+	s.see("Codex asks you", "1 of 2", "names and descriptions   suggested")
+	s.hasnt("Your answers", "←", "→")
+	s.pick("only names")
+	s.see("Codex asks you", "2 of 2", "Which place?", "Your answers", "1  Should it look into the descriptions too?   only names", "← question 1   enter choose   esc later")
+
+	s.send("\x1b[D")
+	s.see("Change your answer", "1 of 2", "   names and descriptions   suggested", "▌ ✓  only names", "→ question 2   enter choose   esc back")
+	s.send("\x1b")
+	s.see("Codex asks you", "2 of 2")
+	s.send("\x1b[D")
+	s.see("Change your answer")
+	s.send("\x1b[D") // there is nothing before it
+	time.Sleep(settled)
+	s.see("1 of 2", "Change your answer")
+	s.send("\x1b[C")
+	s.see("Codex asks you", "2 of 2")
+	s.pick("1")
+	s.see("Change your answer")
+	s.pick("names and descriptions")
+	s.see("Codex asks you", "2 of 2", "descriptions too?   names and descriptions")
+
+	s.set("codex-helper", "slow", "1")
+	s.pick("Write your answer")
+	s.see("enter answer")
+	s.send("at the top\r")
+	s.see("Codex makes your prompt clear", "▌ Go on working", "Your answers", "descriptions too?   names and descriptions", "2  Which place?", "at the top")
+	s.hasnt("goes in next", "only names")
+	s.pick("2")
+	s.see("Change your answer", "2 of 2", "▌ ✓  Write your answer   “at the top”")
+	s.send("\r")
+	s.see("Which place?", "enter answer", "at the top")
+	s.send("\x15at the bottom\r")
+	s.see("Codex makes your prompt clear", "Your new answer goes in next.", "at the bottom")
+	s.unset("codex-helper", "slow")
+	s.see("Your prompt is ready", "Goal         the second try")
+	told := s.session(codex)
+	has(t, told, "Which place?\\nat the top\\n", "Which place?\\nat the bottom (the user has changed this, before it was “at the top”)", "Goal: the first try")
+	lacks(t, told, "only names (", "descriptions too?\\nonly names")
+
+	s.send("\x1b[D") // the last question again
+	s.see("Change your answer", "2 of 2", "“at the bottom”")
+	s.send("\x1b")
+	s.see("Your prompt is ready")
+	s.pick("Change an answer")
+	s.see("Your answers", "▌ 1  Should it look into the descriptions too?   names and descriptions", "2  Which place?", "at the bottom", "enter change   esc back")
+	s.pick("1")
+	s.see("Change your answer", "1 of 2", "▌ ✓  names and descriptions")
+	s.send("\x1b")
+	s.see("Your answers", "enter change")
+	s.pick("1")
+	s.see("Change your answer")
+	time.Sleep(settled)
+	s.send("\r") // the same again changes nothing
+	s.see("Your prompt is ready", "the second try")
+	s.pick("Change an answer")
+	s.pick("1")
+	s.see("Change your answer")
+	s.pick("only names")
+	s.see("Your prompt is ready", "Goal         the third try")
+	has(t, s.session(codex), "only names (the user has changed this, before it was “names and descriptions”)", "Goal: the second try")
+	s.opened("codex-helper", 1)
+	s.pick("Send it to Claude Code")
+	s.see("claude did: Goal: the third try")
+	lacks(t, s.session(claude), "Asked “") // all of it is in the prompt
+}
+
+// A check of a prompt that goes by the wrong answer helps nobody. It ends, and what comes
+// of the right one is checked.
+func TestAnswerGivenAgainDuringTheCheck(t *testing.T) {
+	t.Parallel()
+	s := opens(place(t), `{"greeted":true,"way":"codex+agy"}`, "claude")
+	s.says("codex-helper", "<prompt>\nGoal: a search field that finds all\n</prompt>\n<questions>\n1. Should it look into the descriptions?\n- names and descriptions\n- only names\n</questions>", secondDraft)
+	s.set("agy-helper", "slow", "1")
+	s.menu("Improve a prompt")
+	s.see("Say in your own words what you want")
+	s.send("a better search\r")
+	s.see("Codex asks you", "Should it look into the descriptions?")
+	s.pick("names and descriptions") // so the prompt can stay as it is
+	s.see("Antigravity checks your prompt", "Your answers", "1  Should it look into the descriptions?   names and descriptions")
+	has(t, s.call("agy-helper", 0), "Goal: a search field that finds all", "the user said: “names and descriptions”")
+	s.pick("1")
+	s.see("Change your answer")
+	s.pick("only names")
+	s.see("Antigravity checks your prompt", "?   only names")
+	has(t, s.call("agy-helper", 1), "Goal: a search field that finds names", "Asked “Should it look into the descriptions?”, the user said: “only names”")
+	has(t, s.session(codex), "Should it look into the descriptions?\\nonly names\\n")
+	s.says("agy-helper", secondDraft+"\n<changes>\n</changes>")
+	s.unset("agy-helper", "slow")
+	s.see("Your prompt is ready", "finds names", "Antigravity has checked it. Nothing had to be changed.", "Change your answer", "“only names”")
+	s.opened("codex-helper", 1)
+	s.opened("agy-helper", 2)
+	s.pick("Change your answer") // there is only one
+	s.see("▌ ✓  only names")
+}
+
+// Nobody begins with a part of the work that has been taken back while somebody was being
+// found for it.
+func TestErrandTakenBack(t *testing.T) {
+	h := bench(t, map[*Tool]float64{claude: 10, codex: 10, antigravity: 10})
+	e := &errand{ID: "1", Title: "a prompt", kind: writing, then: func(*child, string) { t.Error("somebody has an answer") }}
+	h.cancel(nil)
+	h.cancel(e)
+	if h.give(e); len(h.kids) > 0 {
+		t.Errorf("%s has begun with it", h.kids[0].tool.Name)
+	}
+}
+
 // Who makes it clear, and with which model, the user chooses under the text. That is kept.
 func TestWhoMakesItClear(t *testing.T) {
 	t.Parallel()
@@ -518,20 +638,24 @@ func TestDecisionWithCommands(t *testing.T) {
 }
 
 func TestQuestionsInAnAnswer(t *testing.T) {
+	type asked struct {
+		text    string
+		answers []string
+	}
 	for _, p := range []struct {
 		text string
-		want []question
+		want []asked
 	}{
-		{"<questions>\n1. One?\n- a\n- b\n2) **Two?**\n* c\n</questions>", []question{{"One?", []string{"a", "b"}}, {"Two?", []string{"c"}}}},
-		{"<questions>\nWhich colour do you want?\n  - red\n  - blue\n", []question{{"Which colour do you want?", []string{"red", "blue"}}}},
+		{"<questions>\n1. One?\n- a\n- b\n2) **Two?**\n* c\n</questions>", []asked{{"One?", []string{"a", "b"}}, {"Two?", []string{"c"}}}},
+		{"<questions>\nWhich colour do you want?\n  - red\n  - blue\n", []asked{{"Which colour do you want?", []string{"red", "blue"}}}},
 		{"<questions>\nNone.\n</questions>", nil},
 		{"<questions></questions>", nil},
 		{"no part of that name?", nil},
-		{"<questions>\n1. a?\n2. b?\n3. c?\n4. d?\n</questions>", []question{{"a?", nil}, {"b?", nil}, {"c?", nil}}},
-		{"<questions>\n1. a?\n- 1\n- 2\n- 3\n- 4\n- 5\n</questions>", []question{{"a?", []string{"1", "2", "3", "4"}}}},
+		{"<questions>\n1. a?\n2. b?\n3. c?\n4. d?\n</questions>", []asked{{"a?", nil}, {"b?", nil}, {"c?", nil}}},
+		{"<questions>\n1. a?\n- 1\n- 2\n- 3\n- 4\n- 5\n</questions>", []asked{{"a?", []string{"1", "2", "3", "4"}}}},
 	} {
-		if got := questions(p.text); !slices.EqualFunc(got, p.want, func(a, b question) bool { return a.text == b.text && slices.Equal(a.answers, b.answers) }) {
-			t.Errorf("%q: %q", p.text, got)
+		if got := questions(p.text); !slices.EqualFunc(got, p.want, func(a *question, b asked) bool { return a.text == b.text && slices.Equal(a.answers, b.answers) }) {
+			t.Errorf("%q: %v, want %v", p.text, got, p.want)
 		}
 	}
 	for text, want := range map[string]string{

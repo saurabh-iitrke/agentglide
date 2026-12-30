@@ -66,6 +66,7 @@ type fake struct {
 	resumed                bool
 	keys                   chan []byte
 	early                  []byte
+	term                   chan os.Signal
 	loaded                 bool
 	server                 []string // the command of agentglide's server, for Claude Code
 	ask                    func(method string, params any) string
@@ -269,8 +270,8 @@ func (f *fake) play(args []string) int {
 	}
 	old, _ := term.MakeRaw(0)
 	defer term.Restore(0, old)
-	term := make(chan os.Signal, 1)
-	signal.Notify(term, syscall.SIGTERM)
+	f.term = make(chan os.Signal, 1)
+	signal.Notify(f.term, syscall.SIGTERM)
 	// All of them ask the terminal a few things at the start. The answers must
 	// come back to them and to nobody else.
 	fmt.Print("\x1b[?2004h\x1b]7501;?\x1b\\\x1b]11;?\x07\x1b[c\x1b[?1049h")
@@ -311,7 +312,7 @@ func (f *fake) play(args []string) int {
 		var b []byte
 		if b, f.early = f.early, nil; b == nil {
 			select {
-			case <-term:
+			case <-f.term:
 				bye("SIGNAL")
 				return 0
 			case b = <-f.keys:
@@ -419,6 +420,8 @@ func (f *fake) message(text string) {
 				return
 			}
 			f.early = append(f.early, b...)
+		case <-f.term:
+			os.Exit(0)
 		case <-time.After(20 * time.Millisecond):
 		}
 	}

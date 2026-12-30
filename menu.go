@@ -16,6 +16,7 @@ type row struct {
 	mark, tone   string // a sign in front of it, in this colour
 	label        string
 	note         string // what it means, or how the tool is doing
+	needs        int    // the columns that the note takes: a long label gives way to it, down to half of the line
 	under        string // more of that, which gives way first: the model of a tool
 	clock        string // and since when, as a time that is running
 	hot          bool   // the note matters now
@@ -62,6 +63,7 @@ type card struct {
 	jump          bool                                          // the menu key goes to the other tool
 	raw           func(b []byte) (used bool)                    // sees what is typed before anything else
 	scale         func() (name string, levels []string, at int) // something to set with ← and →
+	arrows, goes  string                                        // or which of them go where
 	side          func(by int)
 
 	peek   *child      // it shows what this tool asks, and the keys go there
@@ -396,7 +398,8 @@ func (c *card) columns(in int) (marks, labels []int) {
 		if c.wide && (r.boxed || r.brief) {
 			continue
 		}
-		marks[i], labels[i] = pick(r.mark == "", 0, width(r.branch+r.mark)+2), width(r.label)+3
+		marks[i] = pick(r.mark == "", 0, width(r.branch+r.mark)+2)
+		labels[i] = width(r.name(in-marks[i])) + 3
 		if i > from {
 			marks[i], labels[i] = max(marks[i], marks[i-1]), max(labels[i], labels[i-1])
 		}
@@ -407,11 +410,19 @@ func (c *card) columns(in int) (marks, labels []int) {
 	return marks, labels
 }
 
+// name is the label, as much of it as there is room for on w columns next to the note.
+func (r row) name(w int) string {
+	if r.needs == 0 {
+		return r.label
+	}
+	return short(r.label, max(w-r.needs, w/2, 4)-3)
+}
+
 // spans draws a row as one line.
 func (r row) spans(t theme, in, mark, label int, here bool) []span {
 	line := []span{{"", " "}, {"", " "}}
 	if here {
-		line[0] = span{pick(r.tone == "", bold, r.tone), "▌"}
+		line[0] = span{pick(r.tone == "" || r.tone == faint, bold, r.tone), "▌"}
 	}
 	if mark > 0 {
 		line = append(line, span{faint, r.branch}, span{r.tone, fit(r.mark, mark-width(r.branch))})
@@ -431,7 +442,8 @@ func (r row) spans(t theme, in, mark, label int, here bool) []span {
 	if mark+label+wide(end) > in { // the number says enough
 		end = []span{{end[len(end)-1].style, strings.TrimSpace(end[len(end)-1].text)}}
 	}
-	line = append(line, span{style, clipTo(r.label, label)}, span{"", strings.Repeat(" ", max(0, label-width(r.label)))})
+	name := clipTo(r.name(in-mark), label)
+	line = append(line, span{style, name}, span{"", strings.Repeat(" ", max(0, label-width(name)))})
 	room := in - mark - label - pick(wide(end) == 0, 0, wide(end)+2)
 	if r.line != nil && room >= 16 {
 		return apart(in, append(line, r.line(t, room)...), end)
@@ -508,6 +520,9 @@ func (c *card) keys() (out []span) {
 		if name, levels, _ := c.scale(); len(levels) > 1 {
 			add("← →", strings.ToLower(name))
 		}
+	}
+	if c.arrows != "" {
+		add(c.arrows, c.goes)
 	}
 	if len(c.list) > 0 {
 		add("enter", pick(c.enter == "", "choose", c.enter))
