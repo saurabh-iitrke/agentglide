@@ -441,7 +441,7 @@ func (h *Host) jump(to *child) {
 	} else if to.paused {
 		h.what(to.tool, h.shut)
 	} else if to.asksNow() && h.front != nil {
-		h.glance(to)
+		h.glance(to, h.away)
 	} else {
 		h.visit(to)
 	}

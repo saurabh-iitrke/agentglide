@@ -103,7 +103,9 @@ choose **Improve what you typed**. Or choose **Improve a prompt** in the menu, a
 first screen.
 
 1. Another tool looks at your project. It may not change any file, and it looks on the web
-   only if your request depends on something outside of the project.
+   only if your request depends on something outside of the project. While it works, dots
+   run along the line from you to that tool, and there is nothing to choose. `ctrl + c`
+   stops it, and your words are still there.
 2. If something is open that changes the result, and only you can say it, it asks you:
    up to three questions, with answers to choose from. `←` goes back to the question
    before. You can change every answer until the prompt is sent.
@@ -151,6 +153,30 @@ You see every helper in the menu and at the bottom, and you can go there and sto
 Each tool asks for permission as you have set it there. Codex and Antigravity start to
 give work away when you open them after you turned it on; Claude Code does so at once.
 
+### Let one tool tell another
+
+Say it in the tool you work in: “let Codex check the login code”. It hands the task over,
+waits, and goes on with the answer. This works between any two of the three, with auto mode
+on or off. A tool does it only when you name the other one.
+
+- **Inside agentglide** the other tool opens in the same tab. You see what it does, you can
+  go there, and you can answer its questions.
+- **In a window without agentglide** it works out of sight, and its answer comes back. It can
+  change files in this folder. What it would have to ask you for, it leaves out, and says so.
+  For this agentglide has to be installed (`npm install -g agentglide`), because `npx` does
+  not keep the command. Then run `agentglide connect` once, so that the tools know about it.
+  Without that, name it: “use agentglide to let Codex check the login code”.
+
+You can do the same yourself, in any terminal:
+
+    agentglide tell codex "check the login code"
+    agentglide reply 3 "yes, both of them"
+
+The number to go on with is at the end of each answer. With `--read-only` the tool looks and
+changes nothing. `--model astra` and `--effort high` count for this task only; otherwise the
+tool takes the model that you have chosen for it. If its limit is used up, nothing is
+started, and you hear who has room.
+
 ### Summary
 
 The menu also has a summary: what each tool did now, today or in the last 7 days, how long
@@ -163,6 +189,8 @@ shows tokens. It comes from the tools' own files, so making it uses nothing.
 | --- | --- |
 | `agentglide summary` | what was done today in this folder and what it used; `agentglide summary all` for the last 7 days everywhere |
 | `agentglide claude` (or `codex`, `agy`) | open a tool directly; options after `--` go to it |
+| `agentglide tell codex "…"` | let a tool do something in this folder, and get its answer; `agentglide reply 3 "…"` goes on with it |
+| `agentglide connect` | the tools know about `tell` in their own windows too; `agentglide disconnect` ends that |
 | `agentglide from claude` | go on with your last Claude Code session here in another tool |
 | `agentglide brief` | print the record of your last session here |
 | `agentglide switch` | open the menu from inside a tool: `!agentglide switch` in Claude Code |
@@ -187,10 +215,18 @@ Settings, or with `AGENTGLIDE_KEY=ctrl+g`.
   writes down for it, and what the helper reads in your folder.
 - When a tool improves a prompt, the company behind it gets your words, the record of the
   work before it, and what it reads in your folder.
+- When one tool tells another what to do, the company behind the other one gets the task and
+  what it reads in your folder. The number, the folder and the tool's own id of the
+  conversation are kept in `~/.agentglide/told` for 30 days.
+- Without a window, Claude Code and Codex would take an API key from `ANTHROPIC_API_KEY` or
+  `CODEX_API_KEY`, and that is billed by use. If you are signed in without the key,
+  agentglide does not pass it on.
 - For the summary it keeps your requests in short, times, tokens and the end of each
   answer in `~/.agentglide/work`, only on your computer, for about three months.
 - It does not change the settings of any tool. What it needs is passed along for
-  one run. It has no server.
+  one run. It has no server. Only `agentglide connect` writes something into the folders of
+  the tools: a short text for them in `~/.claude/skills/agentglide` and
+  `~/.agents/skills/agentglide`. `agentglide disconnect` takes it away again.
 - To show later what changed, it saves the state of your files as an unnamed tree
   in your repository's `.git`. Branches, staging and files stay as they are, and
   git clears it away in time. Without git, it goes by the dates of the files.
@@ -227,6 +263,8 @@ left of each.
   whether it is asking you something.
 - With an API key instead of a plan, a tool has no limits to show.
 - `ctrl+z` does nothing: there is no shell behind the tool to bring it back.
+- For Antigravity a task that it did out of sight is its last conversation in that folder, so
+  `agy -c` opens that one. agentglide still finds the one before.
 - The tools can change their session files with any update. Tested on macOS with
   Claude Code 2.1.358, Antigravity 1.6.4 and Codex 0.180.0-alpha.5. On Linux (Debian
   13) its tests pass, but it has not been used there with signed-in accounts. There
@@ -244,6 +282,7 @@ left of each.
 - `share.go`: gives parts of the work away in auto mode. `scope.go`: what kinds of work
   there are in a project. `route.go`: chooses who gets a part, and holds what is known of
   each model. `stats.go`: what was done and used.
+- `tell.go`: one tool tells another what to do, in the same tab or without a window.
 - `wish.go`: makes a prompt clear. `advice.go`: what the menu suggests. `peek.go`: answers
   a tool's question from another one.
 - `menu.go`, `screens.go`, `settings.go`: the menus. `pictures.go`: the lines, bars and

@@ -11,29 +11,42 @@ import (
 	"time"
 )
 
-const version = "0.4.3"
+const version = "0.4.4"
 
 const usageText = `agentglide: Claude Code, Codex and Antigravity in one terminal tab
 
   agentglide                      go on with your last session in this folder,
                                   or start a new one in any tool
   agentglide claude|codex|agy     open a tool; options after -- go to it
-  agentglide from claude [codex]  go on with your last Claude Code session here,
-                                  in the tool you name or choose
+  agentglide from claude [codex]  go on with your last Claude Code session
+                                  here, in the tool you name or choose
   agentglide brief [claude]       print the record of your last session here
-  agentglide summary [all]        what was done today in this folder, and what it
-                                  used; all: in the last 7 days, everywhere
+  agentglide summary [all]        what was done today in this folder, and what
+                                  it used; all: in the last 7 days, everywhere
   agentglide switch               open the menu from inside a tool: type
                                   !agentglide switch in Claude Code
   agentglide version
 
+Let one tool tell another what to do, in any window. You can do the same:
+
+  agentglide tell codex "check the login code"
+                                  or claude, or agy. It works in this folder,
+                                  and you get its answer. It changes nothing
+                                  if you add --read-only
+  agentglide reply 3 "yes, both"  go on with it. The number is at the end of
+                                  its answer
+  agentglide connect              from then on "let Codex check this" is enough
+                                  in Claude Code, Codex and Antigravity.
+                                  agentglide disconnect ends that
+
 While you work:
 
-  ctrl + space                    opens the menu: another tool can continue your
-                                  work, check your changes, do another task, or
-                                  make a clear prompt of what you have typed
-  ctrl + space + space            jumps to your other tool: keep holding ctrl and
-                                  press space twice
+  ctrl + space                    opens the menu: another tool can continue
+                                  your work, check your changes, do another
+                                  task, or make a clear prompt of what you have
+                                  typed
+  ctrl + space + space            jumps to your other tool: keep holding ctrl
+                                  and press space twice
   m                               in the menu: the model and effort of a tool
   p                               in the menu: read what a tool will get
 
@@ -49,6 +62,9 @@ func fail(format string, a ...any) int {
 }
 
 func run(args []string) int {
+	if len(args) > 0 && (args[0] == tellTool || args[0] == replyTool) { // their text can have a -- in it
+		return tellCommand(args[0], args[1:])
+	}
 	var extra []string
 	if i := slices.Index(args, "--"); i >= 0 {
 		args, extra = args[:i], args[i+1:]
@@ -77,6 +93,8 @@ func run(args []string) int {
 	case "version", "-v", "--version":
 		fmt.Println(app + " " + version)
 		return 0
+	case "connect", "disconnect":
+		return connectCommand(verb == "connect")
 	case "summary":
 		wd, _ := os.Getwd()
 		if real, err := filepath.EvalSymlinks(wd); err == nil {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -33,11 +34,11 @@ func TestPromptMadeClear(t *testing.T) {
 	s.send("\r")
 	s.see("Improve a prompt", "make the shop search better", "● Codex", "makes it clear", "○ Nobody", "checks it", "● Claude Code", "does the work", "enter make it clear")
 	s.send("\r")
-	s.see("Codex makes your prompt clear", "“make the shop search better”", "you hear when it is ready")
+	s.see("Codex makes your prompt clear", "“make the shop search better”", "You hear when it is ready")
 	args := s.call("codex-helper", 0)
 	has(t, args, "--sandbox\nread-only", "--ask-for-approval\nnever", "turn a rough request of the user's into a prompt that Claude Code can follow",
 		"in the user's own words:\n\n“make the shop search better”", "you change no file")
-	s.pick("Go on working")
+	s.send("\x1b")
 	s.gone("makes your prompt clear")
 	s.see("● Codex is on your prompt 0:")
 	s.hasnt("improve this prompt")
@@ -145,22 +146,28 @@ func TestAnswerGivenAgain(t *testing.T) {
 	s.pick("Write your answer")
 	s.see("enter answer")
 	s.send("at the top\r")
-	s.see("Codex makes your prompt clear", "▌ Go on working", "Your answers", "descriptions too?   names and descriptions", "2  Which place?", "at the top")
-	s.hasnt("goes in next", "only names")
+	s.see("Codex makes your prompt clear", "← change an answer   ctrl + c stop   esc close")
+	s.hasnt("goes in next", "Your answers", "▌")
+	s.send("\x1b[D")
+	s.see("Your answers", "descriptions too?   names and descriptions", "2  Which place?", "at the top", "enter change   esc back")
+	s.send("\x1b")
+	s.see("Codex makes your prompt clear")
+	s.send("\x1b[D")
+	s.see("Your answers")
 	s.pick("2")
 	s.see("Change your answer", "2 of 2", "▌ ✓  Write your answer   “at the top”")
 	s.send("\r")
 	s.see("Which place?", "enter answer", "at the top")
 	s.send("\x15at the bottom\r")
-	s.see("Codex makes your prompt clear", "Your new answer goes in next.", "at the bottom")
+	s.see("Codex makes your prompt clear", "Your new answer goes in next.")
 	s.unset("codex-helper", "slow")
 	s.see("Your prompt is ready", "Goal         the second try")
 	told := s.session(codex)
 	has(t, told, "Which place?\\nat the top\\n", "Which place?\\nat the bottom (the user has changed this, before it was “at the top”)", "Goal: the first try")
 	lacks(t, told, "only names (", "descriptions too?\\nonly names")
 
-	s.send("\x1b[D") // the last question again
-	s.see("Change your answer", "2 of 2", "“at the bottom”")
+	s.send("\x1b[D")
+	s.see("Your answers", "at the bottom")
 	s.send("\x1b")
 	s.see("Your prompt is ready")
 	s.pick("Change an answer")
@@ -198,12 +205,13 @@ func TestAnswerGivenAgainDuringTheCheck(t *testing.T) {
 	s.send("a better search\r")
 	s.see("Codex asks you", "Should it look into the descriptions?")
 	s.pick("names and descriptions") // so the prompt can stay as it is
-	s.see("Antigravity checks your prompt", "Your answers", "1  Should it look into the descriptions?   names and descriptions")
+	s.see("Antigravity checks your prompt", "← change your answer   ctrl + c stop")
 	has(t, s.call("agy-helper", 0), "Goal: a search field that finds all", "the user said: “names and descriptions”")
-	s.pick("1")
-	s.see("Change your answer")
+	s.send("\x1b[D") // there is only one
+	s.see("Change your answer", "▌ ✓  names and descriptions")
 	s.pick("only names")
-	s.see("Antigravity checks your prompt", "?   only names")
+	s.gone("Change your answer")
+	s.see("Antigravity checks your prompt")
 	has(t, s.call("agy-helper", 1), "Goal: a search field that finds names", "Asked “Should it look into the descriptions?”, the user said: “only names”")
 	has(t, s.session(codex), "Should it look into the descriptions?\\nonly names\\n")
 	s.says("agy-helper", secondDraft+"\n<changes>\n</changes>")
@@ -211,8 +219,88 @@ func TestAnswerGivenAgainDuringTheCheck(t *testing.T) {
 	s.see("Your prompt is ready", "finds names", "Antigravity has checked it. Nothing had to be changed.", "Change your answer", "“only names”")
 	s.opened("codex-helper", 1)
 	s.opened("agy-helper", 2)
-	s.pick("Change your answer") // there is only one
+	s.pick("Change your answer")
 	s.see("▌ ✓  only names")
+}
+
+// While a tool works on a prompt there is nothing to choose, only light that runs through
+// dots. It can be stopped, and then what was there before comes back.
+func TestNothingToChooseWhileItWorks(t *testing.T) {
+	t.Parallel()
+	s := opens(place(t), greeted, "claude")
+	s.says("codex-helper", firstDraft, secondDraft)
+	s.set("codex-helper", "slow", "1")
+	s.menu("Improve a prompt")
+	s.see("Say in your own words what you want")
+	s.send("a better search\r")
+	light := func() string { // the dots with their colours
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		for _, l := range s.vt.grid[s.vt.on] {
+			if slices.ContainsFunc(l, func(c cell) bool { return c.text == "⠶" }) {
+				return fmt.Sprint(l)
+			}
+		}
+		return ""
+	}
+	works := func(title string) {
+		t.Helper()
+		s.see(title, "You can close this. You hear when it is ready.", "ctrl + c stop   esc close")
+		s.hasnt("▌", "enter")
+		for range 3 {
+			at := light()
+			s.until("the light does not run", func(string) bool { return at != "" && light() != at })
+		}
+	}
+	works("Codex makes your prompt clear")
+	s.send("\r") // which chooses nothing
+	time.Sleep(settled)
+	s.see("Codex makes your prompt clear")
+	for range 2 { // people press it more than once, and their words must stay
+		s.send("\x03")
+		time.Sleep(150 * time.Millisecond)
+	}
+	s.see("Improve a prompt", "You have stopped it.", "a better search", "enter make it clear")
+	time.Sleep(settled)
+	s.see("a better search")
+	s.hasnt("on your prompt")
+
+	s.says("codex-helper", firstDraft, secondDraft)
+	s.unset("codex-helper", "slow")
+	s.send(" in the shop\r")
+	s.see("1 of 2")
+	s.pick("only names")
+	s.see("2 of 2")
+	s.set("codex-helper", "slow", "1")
+	s.pick("Write your answer")
+	s.see("enter answer")
+	s.send("at the top\r")
+	works("Codex makes your prompt clear")
+	s.send("\x03")
+	s.see("Your prompt is ready", "You have stopped it. This is the prompt from before.", "Goal         a better search", "Change an answer", "you gave 2")
+
+	s.set("agy-helper", "slow", "1")
+	s.pick("Let Antigravity check it")
+	works("Antigravity checks your prompt")
+	s.send("\x03")
+	s.see("Your prompt is ready", "You have stopped it. So the prompt is not checked.", "Let Antigravity check it")
+
+	// Only when the tool asks something is there an answer to give, and then the same card
+	// comes back.
+	s.says("agy-helper", "<prompt>\nGoal: a better search\n</prompt>\n<changes>\n</changes>")
+	s.set("agy-helper", "asks", "1")
+	s.unset("agy-helper", "slow")
+	s.pick("Let Antigravity check it")
+	s.see("Antigravity checks your prompt", "your turn", "▌ ●  Answer Antigravity   it asks you something", "enter choose   ctrl + c stop")
+	s.hasnt("You can close this")
+	s.pick("Answer Antigravity")
+	s.see("agy-helper ASKS: may I?")
+	s.send("y")
+	s.see("Your prompt is ready", "Antigravity has checked it. Nothing had to be changed.")
+	s.pick("Send it to Claude Code")
+	s.see("claude did: Goal: a better search")
+	has(t, s.session(claude), "In my own words: “a better search in the shop”", "Asked “Which place?”, I say: “at the top”")
+	s.opened("claude", 1)
 }
 
 // Nobody begins with a part of the work that has been taken back while somebody was being
@@ -233,7 +321,7 @@ func TestWhoMakesItClear(t *testing.T) {
 	s := opens(place(t), greeted, "claude")
 	set := func() string { return read(t, s.home+"/.agentglide/settings.json") }
 	s.menu("Improve a prompt")
-	s.see("● Codex", "makes it clear", "GPT-6.2-Sol · medium", "○ Nobody", "checks it", "● Claude Code", "does the work", "↓ choose who does it")
+	s.see("● Codex", "makes it clear", "GPT-6.2-Sol · medium", "○ Nobody", "checks it", "● Claude Code", "does the work", "↓ choose tools")
 	s.send("a better search\x1b[B\r")
 	s.see("Who makes your prompt clear?", "▌ ✓  agentglide chooses   Codex now, it uses less than Antigravity", "Big 6 · high", "GPT-6.2-Sol · medium", "Gemini Neon · high")
 	s.pick("Antigravity")
@@ -246,9 +334,9 @@ func TestWhoMakesItClear(t *testing.T) {
 	s.send("\r")
 	s.see("Antigravity makes your prompt clear")
 	has(t, s.call("agy-helper", 0), "--model\ngemini-4-neon-low", "“a better search”")
-	s.pick("Stop it")
-	s.gone("makes your prompt clear")
-	s.send(menuKey)
+	s.send("\x03")
+	s.see("Improve a prompt", "You have stopped it.", "a better search")
+	s.send("\x1b")
 	s.see(inMenu)
 	s.hasnt("on your prompt")
 
@@ -307,7 +395,7 @@ func TestChosenToolAtItsLimit(t *testing.T) {
 	s.send("\x1b")
 	s.see("esc back to your text")
 	s.send("\x1b")
-	s.see("↓ choose who does it")
+	s.see("↓ choose tools")
 	s.says("codex-helper", secondDraft)
 	s.send("a better search\r")
 	s.see("Your prompt is ready")
@@ -385,7 +473,8 @@ func TestOnlyAHelperIsOpen(t *testing.T) {
 	s.pick("Improve a prompt")
 	s.see("○ You choose")
 	s.send("a better search\r")
-	s.see("Codex makes your prompt clear", "Answer Codex")
+	s.see("Codex makes your prompt clear", "your turn", "▌ ●  Answer Codex   it asks you something", "ctrl + c stop")
+	s.hasnt("You can close this")
 	s.pick("Answer Codex")
 	s.see("Codex asks", "codex-helper ASKS: may I?")
 	s.send("\x1b") // later
@@ -517,7 +606,7 @@ func TestPromptThatFails(t *testing.T) {
 	s.set("agy-helper", "slow", "1")
 	s.send(" and nicer\r")
 	s.see("makes your prompt clear", "“make it better and nicer”")
-	s.pick("Go on working")
+	s.send("\x1b")
 	s.gone("makes your prompt clear")
 	s.send("make a.txt\r") // the user's own work goes on
 	s.see("claude did: make a.txt")
@@ -709,4 +798,23 @@ func TestNameOfAPastedPrompt(t *testing.T) {
 			t.Errorf("%q is called %q, want %q", p.in, got, p.name)
 		}
 	}
+}
+
+// A tool that closes right away, such as one that needs an update, is opened only once. The
+// next one makes the prompt clear.
+func TestPromptToolThatClosesAtOnce(t *testing.T) {
+	t.Parallel()
+	s := opens(place(t), greeted, "claude")
+	s.set("codex-helper", "closes", "1")
+	s.says("agy-helper", secondDraft)
+	s.send("make the shop search better")
+	s.see("ctrl + space improve this prompt")
+	s.send(menuKey)
+	s.see("Suggested now")
+	time.Sleep(settled)
+	s.send("\r")
+	s.see("Improve a prompt", "● Codex")
+	s.send("\r")
+	s.see("Your prompt is ready", "Antigravity              Claude Code", "made it clear")
+	s.opened("codex-helper", 1)
 }

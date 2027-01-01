@@ -42,6 +42,12 @@ type Tool struct {
 	Open     func(prompt string) []string     // arguments for a new session
 	Resume   func(id, prompt string) []string // arguments for an earlier one
 	Latest   func(cwd string) []SessionRef    // the last few sessions in a folder, newest first
+	File     func(cwd, id string) string      // where a session is kept
+
+	Mark  string                                  // a variable that only its own commands have
+	Key   string                                  // one with a key that it takes without a window, and does not ask
+	Alone func(o *order, model []string) []string // arguments for one task without a window, up to the text
+	Heard func(out []byte) heard                  // and what it has said then
 
 	of *Tool // for a helper: the tool that it is open for a second time
 }
@@ -231,6 +237,19 @@ var claude = &Tool{
 	},
 	Open:   func(prompt string) []string { return maybe(nil, prompt) },
 	Resume: func(id, prompt string) []string { return maybe([]string{"--resume", id}, prompt) },
+	File: func(cwd, id string) string {
+		return filepath.Join(claudeConfig(), "projects", notAlnum.ReplaceAllString(cwd, "-"), id+".jsonl")
+	},
+	Mark: "CLAUDECODE", Key: "ANTHROPIC_API_KEY",
+	Alone: func(o *order, model []string) []string {
+		mode, set := "acceptEdits", object{"sandbox": object{"enabled": true, "autoAllowBashIfSandboxed": true}} // its commands can write only in the folder then
+		if o.Reads {
+			mode, set = "dontAsk", object{"permissions": object{"allow": []string{"WebSearch"}, "deny": []string{"Edit", "Write", "NotebookEdit"}}}
+		}
+		args := append([]string{"-p", "--output-format", "json", "--permission-mode", mode, "--settings", encode(set)}, model...)
+		return append(args, pick(o.Talk == "", nil, []string{"--resume", o.Talk})...)
+	},
+	Heard: hearClaude,
 	Latest: func(cwd string) (out []SessionRef) {
 		files, _ := filepath.Glob(filepath.Join(claudeConfig(), "projects", notAlnum.ReplaceAllString(cwd, "-"), "*.jsonl"))
 		at := map[string]time.Time{}
@@ -264,8 +283,7 @@ var antigravity = &Tool{
 		// Keep Antigravity's own line unless the user replaced it.
 		status["stack_with_default"] = true
 		var own struct {
-			Permissions object
-			StatusLine  struct {
+			StatusLine struct {
 				Command string `json:"command"`
 				Stack   bool   `json:"stack_with_default"`
 			} `json:"statusLine"`
@@ -273,29 +291,22 @@ var antigravity = &Tool{
 		if readJSON(filepath.Join(agyConfig(), "settings.json"), &own) && own.StatusLine.Command != "" {
 			status["stack_with_default"] = own.StatusLine.Stack
 		}
-		// Next to the user's own permissions, in case these take their place.
-		if own.Permissions == nil {
-			own.Permissions = object{}
-		}
-		add := func(list string, more ...any) {
-			had, _ := own.Permissions[list].([]any)
-			own.Permissions[list] = append(had, more...)
-		}
+		allow, deny := []any{}, []any{}
 		mine := func(verb string) string { return "command(" + shellQuote(s.self) + " " + verb + ")" }
 		switch {
 		case s.reads:
-			add("deny", "write_file(*)")
+			deny = append(deny, "write_file(*)")
 		case s.helper:
-			add("allow", mine("ask"))
-		default: // to give work away in auto mode
-			add("allow", mine("share"), mine("answers"), mine("decide"))
+			allow = append(allow, mine("ask"))
+		default: // to give work away
+			allow = append(allow, mine("share"), mine("answers"), mine("decide"), mine(tellTool), mine(replyTool))
 		}
-		set := object{"statusLine": status, "permissions": own.Permissions}
+		set := object{"statusLine": status, "permissions": agyMay(allow, deny)}
 		// With the shared server, work could go on after the window is closed,
 		// while the next tool is editing the same files.
 		args := []string{"--no-server", "--settings", encode(set), "--add-dir", s.letters}
-		if !s.helper && exists(autoPath(s.run)) {
-			s.note = strings.TrimSpace(s.note + "\n\n" + shareNote(s.self, s.run))
+		if !s.helper {
+			s.note = strings.TrimSpace(s.note + "\n\n" + tellNote(s.self) + pick(exists(autoPath(s.run)), "\n\n"+shareNote(s.self, s.run), ""))
 		}
 		if s.said() == "" {
 			return args
@@ -316,19 +327,53 @@ var antigravity = &Tool{
 	Resume: func(id, prompt string) []string {
 		return append([]string{"--conversation", id}, antigravityOpen(prompt)...)
 	},
+	File: func(_, id string) string { return agyFile(id) },
+	Mark: "ANTIGRAVITY_CONVERSATION_ID",
+	Alone: func(o *order, model []string) []string {
+		args := []string{"--no-server", "--output-format", "json"}
+		if o.Reads {
+			git := []any{"command(git status)", "command(git diff)", "command(git log)", "command(git show)"} // to see what has changed
+			args = append(args, "--mode", "accept-edits", "--settings", encode(object{"permissions": agyMay(git, []any{"write_file(*)"})}))
+		} else if o.edits {
+			args = append(args, "--mode", "accept-edits")
+		}
+		args = append(args, model...)
+		return append(append(args, pick(o.Talk == "", nil, []string{"--conversation", o.Talk})...), "-p")
+	},
+	Heard: hearAntigravity,
 	Latest: func(cwd string) []SessionRef {
 		var by map[string]string
 		if !readJSON(filepath.Join(agyConfig(), "cache", "last_conversations.json"), &by) || by[cwd] == "" {
 			return nil
 		}
 		id := by[cwd]
-		out := []SessionRef{{id, filepath.Join(agyConfig(), "brain", id, ".system_generated", "logs", "transcript.jsonl")}}
+		out := []SessionRef{{id, agyFile(id)}}
 		var kept map[string]SessionRef // from before a helper took the place
 		if readJSON(latestPath(), &kept); kept[cwd].ID != "" && kept[cwd].ID != id {
 			out = append(out, kept[cwd])
 		}
 		return out
 	},
+}
+
+func agyFile(id string) string {
+	return filepath.Join(agyConfig(), "brain", id, ".system_generated", "logs", "transcript.jsonl")
+}
+
+// agyMay adds to the user's own permissions, in case these take their place.
+func agyMay(allow, deny []any) object {
+	var own struct{ Permissions object }
+	readJSON(filepath.Join(agyConfig(), "settings.json"), &own)
+	may := object{}
+	for list, had := range own.Permissions {
+		may[list] = had
+	}
+	for list, more := range map[string][]any{"allow": allow, "deny": deny} {
+		if had, _ := may[list].([]any); len(more) > 0 {
+			may[list] = append(slices.Clone(had), more...)
+		}
+	}
+	return may
 }
 
 func antigravityOpen(prompt string) []string {
@@ -384,6 +429,16 @@ var codex = &Tool{
 	},
 	Open:   func(prompt string) []string { return maybe(nil, prompt) },
 	Resume: func(id, prompt string) []string { return maybe([]string{"resume", id}, prompt) },
+	File: func(_, id string) string {
+		found, _ := filepath.Glob(filepath.Join(codexConfig(), "sessions", "*", "*", "*", "rollout-*-"+id+".jsonl"))
+		return strings.Join(found[:min(1, len(found))], "")
+	},
+	Mark: "CODEX_THREAD_ID", Key: "CODEX_API_KEY",
+	Alone: func(o *order, model []string) []string {
+		args := append([]string{"exec", "--json", "--skip-git-repo-check", "--sandbox", pick(o.Reads, "read-only", "workspace-write")}, model...)
+		return append(args, pick(o.Talk == "", nil, []string{"resume", o.Talk})...)
+	},
+	Heard:  hearCodex,
 	Latest: codexLatest,
 }
 

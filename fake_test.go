@@ -58,7 +58,7 @@ func TestMain(m *testing.M) {
 // report its state), own (the effort that it is set to), bigout (the model Big has
 // reached a limit of its own), adds (what its answers end with), says (its next answers, with ==== between them),
 // wonders (what it asks the tool that it helps), hold (tells its limits only when the file is gone,
-// as they were when it was asked).
+// as they were when it was asked), refuses (what it may not do without a window, one for each time).
 type fake struct {
 	*Tool
 	id, path, status, hook string
@@ -70,6 +70,8 @@ type fake struct {
 	loaded                 bool
 	server                 []string // the command of agentglide's server, for Claude Code
 	ask                    func(method string, params any) string
+	last                   string // its last answer
+	full                   bool   // which was only that its limit is reached
 }
 
 func home(name string) string { return filepath.Join(os.Getenv("HOME"), name) }
@@ -152,6 +154,8 @@ func playTool(t *Tool, args []string) int {
 			fmt.Println(encode(object{"type": "control_response", "response": object{"subtype": "success", "request_id": q.ID, "response": answer}}))
 		}
 		return 0
+	case t == claude && strings.HasPrefix(line, "-p "), t == codex && strings.HasPrefix(line, "exec "), t == antigravity && strings.Contains(line, "--output-format json"):
+		return f.once(args)
 	case line == "app-server":
 		in := bufio.NewScanner(os.Stdin)
 		for in.Scan() {
@@ -242,30 +246,13 @@ func (f *fake) play(args []string) int {
 			prompt = a
 		}
 	}
-	if f.id == "" {
-		f.id = f.ID + "-" + strconv.Itoa(os.Getpid())
-	}
-	if f.model == "" {
-		f.model = map[*Tool]string{claude: "big", codex: "gpt-x", antigravity: "gemini-4-neon-high"}[f.real()]
-	}
-	if f.effort == "" {
-		f.effort = "high"
-	}
+	f.begin(cwd, "cli")
 	footer := func() {}
 	if f.server != nil {
 		c := exec.Command(f.server[0], f.server[1:]...)
 		f.connect(c)
 	}
-	switch f.real() {
-	case claude:
-		f.path = filepath.Join(claudeConfig(), "projects", notAlnum.ReplaceAllString(cwd, "-"), f.id+".jsonl")
-	case antigravity:
-		f.path = filepath.Join(agyConfig(), "brain", f.id, ".system_generated", "logs", "transcript.jsonl")
-	case codex:
-		f.path = filepath.Join(codexConfig(), "sessions", "2026", "12", "22", "rollout-2026-12-22T10-00-00-"+f.id+".jsonl")
-		if !f.resumed {
-			note(f.path, encode(object{"type": "session_meta", "payload": object{"id": f.id, "cwd": cwd, "source": "cli"}}))
-		}
+	if f.real() == codex {
 		footer = f.footer(args)
 	}
 	old, _ := term.MakeRaw(0)
@@ -359,6 +346,100 @@ func (f *fake) play(args []string) int {
 	}
 }
 
+// begin sets what it was not told, and where it keeps its session.
+func (f *fake) begin(cwd, source string) {
+	if f.id == "" {
+		f.id = f.ID + "-" + strconv.Itoa(os.Getpid())
+	}
+	if f.model == "" {
+		f.model = map[*Tool]string{claude: "big", codex: "gpt-x", antigravity: "gemini-4-neon-high"}[f.real()]
+	}
+	if f.effort == "" {
+		f.effort = "high"
+	}
+	switch f.real() {
+	case claude:
+		f.path = filepath.Join(claudeConfig(), "projects", notAlnum.ReplaceAllString(cwd, "-"), f.id+".jsonl")
+	case antigravity:
+		f.path = filepath.Join(agyConfig(), "brain", f.id, ".system_generated", "logs", "transcript.jsonl")
+	case codex:
+		f.path = filepath.Join(codexConfig(), "sessions", "2026", "12", "22", "rollout-2026-12-22T10-00-00-"+f.id+".jsonl")
+		if !f.resumed {
+			note(f.path, encode(object{"type": "session_meta", "payload": object{"id": f.id, "cwd": cwd, "source": source}}))
+		}
+	}
+}
+
+// once is a run without a window. It prints its answer in the form of the real tool, and
+// nothing else.
+func (f *fake) once(args []string) int {
+	note(home(f.ID+".alone"), strings.Join(args, "\n")+"\n----")
+	for _, v := range os.Environ() { // only the names: whoever runs the tests can have keys there
+		name, _, _ := strings.Cut(v, "=")
+		note(home(f.ID+".env"), name)
+	}
+	for i, a := range args[:len(args)-1] {
+		switch a {
+		case "--resume", "resume", "--conversation":
+			f.id, f.resumed = args[i+1], true
+		case "-m", "--model":
+			f.model = args[i+1]
+		}
+	}
+	cwd, _ := os.Getwd()
+	f.begin(cwd, "exec")
+	f.term = make(chan os.Signal, 1)
+	signal.Notify(f.term, syscall.SIGTERM)
+	out, nowhere := os.Stdout, must(os.OpenFile(os.DevNull, os.O_WRONLY, 0))
+	print := func(v object) { fmt.Fprintln(out, encode(v)) }
+	if exists(home(f.ID+".signedout")) && os.Getenv(f.Key) == "" {
+		f.last, f.full = "Not logged in", true
+	} else if what, more, _ := strings.Cut(f.told("refuses"), "\n"); what != "" {
+		f.set("refuses", more)
+		print(object{"conversation_id": f.id, "status": "SUCCESS", "response": "", "denied_actions": []object{{"action": what, "display_name": "It"}}})
+		return 0
+	} else {
+		os.Stdout = nowhere
+		f.message(args[len(args)-1])
+	}
+	switch f.real() {
+	case claude:
+		print(object{"type": "result", "subtype": "success", "is_error": f.full, "result": f.last, "session_id": f.id, "permission_denials": []object{}})
+	case codex:
+		print(object{"type": "thread.started", "thread_id": f.id})
+		if f.full {
+			print(object{"type": "error", "message": f.last})
+			print(object{"type": "turn.failed", "error": object{"message": f.last}})
+			break
+		}
+		print(object{"type": "item.completed", "item": object{"id": "item_0", "type": "agent_message", "text": "I look at it."}})
+		print(object{"type": "item.completed", "item": object{"id": "item_1", "type": "agent_message", "text": f.last}})
+		print(object{"type": "turn.completed", "usage": object{"input_tokens": 1}})
+	case antigravity:
+		if f.full {
+			print(object{"conversation_id": f.id, "status": "ERROR", "response": "", "error": f.last})
+		} else {
+			print(object{"conversation_id": f.id, "status": "SUCCESS", "response": f.last + "\n", "num_turns": 1})
+		}
+	}
+	return pick(f.full, 1, 0)
+}
+
+func must[T any](v T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return v
+}
+
+func (f *fake) set(what, text string) {
+	if text == "" {
+		os.Remove(home(f.ID + "." + what))
+	} else {
+		os.WriteFile(home(f.ID+"."+what), []byte(text), 0o644)
+	}
+}
+
 // is reports the state in the way of OSC 7501.
 func (f *fake) is(state string) {
 	if f.told("mute") == "" {
@@ -405,7 +486,8 @@ func (f *fake) message(text string) {
 		}
 		select {
 		case b := <-f.keys:
-			if note(home(f.ID+".pressed"), strconv.Quote(string(b))); string(b) == "\x1b" && how != "stubborn" {
+			stops := string(b) == "\x1b" || string(b) == "\x03" && f.real() == codex
+			if note(home(f.ID+".pressed"), strconv.Quote(string(b))); stops && how != "stubborn" {
 				switch f.real() { // they write down the request at once
 				case claude:
 					for _, said := range []string{text, "[Request interrupted by user]"} {
@@ -445,6 +527,9 @@ func (f *fake) message(text string) {
 	if rest, ok := strings.CutPrefix(text, "give away "); ok {
 		f.giveAway(rest)
 	}
+	if w := strings.Fields(text); len(w) > 2 && (w[0] == tellTool || w[0] == replyTool) {
+		f.tells(w)
+	}
 	if q := f.told("wonders"); q != "" {
 		os.Remove(home(f.ID + ".wonders"))
 		if f.real() == antigravity {
@@ -457,11 +542,7 @@ func (f *fake) message(text string) {
 	reply := f.ID + " did: " + short
 	if says := f.told("says"); says != "" {
 		reply, says, _ = strings.Cut(says, "\n====\n")
-		if says == "" {
-			os.Remove(home(f.ID + ".says"))
-		} else {
-			os.WriteFile(home(f.ID+".says"), []byte(says), 0o644)
-		}
+		f.set("says", says)
 	}
 	if more := f.told("adds"); more != "" {
 		reply += ". " + more
@@ -501,7 +582,8 @@ func (f *fake) message(text string) {
 		}
 		note(f.path, encode(object{"timestamp": now, "type": "event_msg", "payload": end}))
 	}
-	if refused {
+	if f.last, f.full = reply, refused; refused {
+		f.last = "You've hit your usage limit."
 		reply = f.ID + " refused: " + short
 	}
 	say("%s", strings.ReplaceAll(reply, "\n", "\r\n"))
@@ -658,6 +740,34 @@ func (f *fake) giveAway(what string) {
 			f.use(decideTool, object{"part": w[3], "decision": "Take the first."})
 		}
 	}
+}
+
+// tells is "tell codex --read-only the task" or "reply 1 the answer": Antigravity does it
+// with the command, the others with a tool of agentglide's.
+func (f *fake) tells(words []string) {
+	if f.real() == antigravity {
+		out, _ := exec.Command(home("bin/"+app), words...).CombinedOutput()
+		note(home(f.ID+".told"), string(out))
+		return
+	}
+	note(home(f.ID+".tools"), f.ask("tools/list", object{}))
+	args := object{}
+	var text []string
+	for _, w := range words[2:] {
+		if name, value, ok := strings.Cut(strings.TrimPrefix(w, "--"), "="); !strings.HasPrefix(w, "--") {
+			text = append(text, w)
+		} else if ok {
+			args[name] = value
+		} else {
+			args[strings.ReplaceAll(name, "-", "_")] = true
+		}
+	}
+	if words[0] == tellTool {
+		args["tool"], args["task"] = words[1], strings.Join(text, " ")
+	} else {
+		args["number"], args["text"] = json.Number(words[1]), strings.Join(text, " ")
+	}
+	f.use(words[0], args)
 }
 
 // use calls one of agentglide's tools.

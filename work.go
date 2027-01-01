@@ -91,7 +91,7 @@ func (h *Host) start(t *Tool, l launch) (*child, error) {
 	extra, flags := append(l.extra, h.extra...), t.Flags(s)
 	if l.use.Model != "" {
 		flags = append(flags, t.Use(l.use, use{})...)
-	} else if u, ok := h.chosen(t); (ok || l.named) && u.Model != "" && len(withoutModel(extra)) == len(extra) {
+	} else if u, ok := h.set.chosen(t); (ok || l.named) && u.Model != "" && len(withoutModel(extra)) == len(extra) {
 		own := loadOffer(t).Own
 		if l.resume != "" { // a conversation can have kept another one
 			own = use{}
@@ -665,7 +665,7 @@ func (h *Host) watch(c *child) {
 		}
 	}
 	if h.card != nil && h.card.over != nil && h.card.over() {
-		h.away()
+		h.card.close()
 	}
 }
 
@@ -719,8 +719,10 @@ func (h *Host) closed(c *child, code int, front bool) {
 	_, known := h.session(c.tool)
 	atOnce := !known && time.Since(c.started) < 3*time.Second && code != 0
 	if e := c.errand; e != nil {
-		if c.errand = nil; atOnce {
-			e.tried = append(e.tried, c.tool.real())
+		if c.errand = nil; atOnce && e.Told != nil {
+			h.answers(e, nil, "", c.tool.Name+" closed right away. It may need an update: "+c.tool.Install)
+		} else if atOnce { // it would do that every time
+			e.tried, e.only = append(e.tried, c.tool.real()), nil
 			h.give(e)
 		} else {
 			h.answers(e, nil, "", c.tool.Name+" was closed in the middle of “"+e.Title+"”. Some of it may be done. Ask the user before you go on with it.")

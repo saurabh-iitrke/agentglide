@@ -34,6 +34,7 @@ type errand struct {
 	Title string   `json:"title"`
 	Task  string   `json:"task"`
 	Files []string `json:"files,omitempty"`
+	Told  *order   `json:"told,omitempty"` // the user has named who does it
 
 	kind  kind
 	tried []*Tool
@@ -90,6 +91,11 @@ func taken(path string, v any) bool { ok := readJSON(path, v); return os.Remove(
 
 // errands looks after the parts that have been given away.
 func (h *Host) errands() {
+	waiting := h.queue
+	h.queue = nil
+	for _, e := range waiting {
+		h.give(e)
+	}
 	files, _ := filepath.Glob(errandPath(h.run, "*"))
 	for _, f := range files {
 		var e errand
@@ -107,6 +113,8 @@ func (h *Host) errands() {
 			continue
 		}
 		switch {
+		case c.refused != nil && e.Told != nil:
+			h.answers(e, c, "", outOf(c.tool.real(), c.refused.ResetsAt)+" Some of it may be done."+instead(c.tool.real(), true))
 		case c.refused != nil: // its limit has ended before the work
 			h.unfinished(e, c)
 			h.drop(c)
@@ -124,7 +132,11 @@ func (h *Host) errands() {
 			if c.refusing {
 				how = "%s has ended “%s” after a question to the user, so some of it may not be done. Check that. Its last words:\n\n%s"
 			}
-			h.answers(e, c, said, fmt.Sprintf(how, c.tool.Name, e.Title, pick(said == "", "(none; look at the files)", clip(said, 12000))))
+			text := fmt.Sprintf(how, c.tool.Name, e.Title, pick(said == "", "(none; look at the files)", clip(said, 12000)))
+			if e.Told != nil && !c.refusing && said != "" { // who has asked knows what it is about
+				text = clip(clean(said), 30000)
+			}
+			h.answers(e, c, said, text)
 		}
 	}
 	h.uncollected()
@@ -151,7 +163,7 @@ func (h *Host) spare(t *Tool) {
 	}
 	h.set.spare(t)
 	for _, c := range slices.Clone(h.kids) {
-		if e := c.errand; h.set.spares(t) && c.tool.real() == t && e != nil && e.then == nil && c.then == nil && c != h.front {
+		if e := c.errand; h.set.spares(t) && c.tool.real() == t && e != nil && e.then == nil && e.Told == nil && c.then == nil && c != h.front {
 			h.unfinished(e, c)
 			c.errand, c.home, e.asks = nil, nil, ""
 			os.Remove(partPath(h.run, c.tool.ID))
@@ -168,7 +180,7 @@ func (h *Host) decisions() {
 	var open []*errand
 	for _, c := range h.kids {
 		e := c.errand
-		if e == nil || e.then != nil {
+		if e == nil || e.then != nil || e.Told != nil {
 			continue
 		}
 		var q, d reply
@@ -276,6 +288,9 @@ func (h *Host) give(e *errand) {
 	lead := toolByID(e.From)
 	if e.off || lead == nil && e.then == nil {
 		return
+	} else if e.Told != nil {
+		h.obey(e, lead)
+		return
 	}
 	self := func(why string) {
 		if e.then != nil {
@@ -367,25 +382,26 @@ func (h *Host) hurry(t *Tool) string {
 
 const helperStart = "You do one part of the work of "
 
-// letter is what a helper gets to read.
+// helpWith is what a helper gets to read. asks says how it gets a decision that is not for it.
+func helpWith(lead *Tool, task, asks string, reads bool) string {
+	return helperStart + lead.Name + ", which works in this folder at the same time.\n\n" + strings.TrimSpace(task) +
+		"\n\nDo only this, and change only what it needs. Small things you decide yourself. If something has to be decided that is not said here and is hard to change later, " + asks +
+		pick(reads, " Don't change any file. At the end say what you have found.", " At the end say in a few lines what you did, which files you changed and what is left open.")
+}
+
 func (e *errand) letter(self string, lead, t *Tool) string {
 	if e.then != nil {
 		return e.Task
 	}
-	s := helperStart + lead.Name + ", which works in this folder at the same time.\n\n" + strings.TrimSpace(e.Task)
+	task := strings.TrimSpace(e.Task)
 	if len(e.Files) > 0 {
-		s += "\n\nFiles: " + strings.Join(e.Files, ", ")
+		task += "\n\nFiles: " + strings.Join(e.Files, ", ")
 	}
 	ask := "call " + askTool
 	if t.real() == antigravity {
 		ask = "run `" + shellQuote(self) + " ask \"<your question>\"`"
 	}
-	s += "\n\nDo only this, and change only what it needs. Small things you decide yourself. If something has to be decided that is not said here and is hard to change later, " +
-		ask + ": " + lead.Name + " knows the whole work and answers you, and then you go on."
-	if e.kind.Skill == checking || e.kind.Skill == reading {
-		s += " Don't change any file."
-	}
-	return s + " At the end say in a few lines what you did, which files you changed and what is left open."
+	return helpWith(lead, task, ask+": "+lead.Name+" knows the whole work and answers you, and then you go on.", e.kind.Skill == checking || e.kind.Skill == reading)
 }
 
 // answers hands on what has come of a part. c is the helper that did it, if it is still
@@ -395,7 +411,15 @@ func (h *Host) answers(e *errand, c *child, said, text string) {
 		e.then(c, pick(c == nil, text, said))
 		return
 	}
-	writeJSON(answerPath(h.run, e.ID), reply{Done: true, Text: text + h.hurry(toolByID(e.From))})
+	if e.Told != nil {
+		if ref, ok := h.session(helpers[toolByID(e.Told.Tool)]); ok {
+			e.Told.Talk = ref.ID
+			e.Told.keep()
+		}
+		writeJSON(answerPath(h.run, e.ID), reply{Done: said != "", Text: text})
+	} else {
+		writeJSON(answerPath(h.run, e.ID), reply{Done: true, Text: text + h.hurry(toolByID(e.From))})
+	}
 	os.Remove(askedPath(h.run, e.ID))
 	h.due = append(h.due, e)
 	if c != nil {
@@ -562,6 +586,10 @@ func serve(t *Tool, run string) {
 			} else if t.real() == codex && s.part != "" {
 				hello["instructions"] = askTool + " asks the tool that gave you your task, when something has to be decided that the task does not say."
 			}
+			if t == codex {
+				said, _ := hello["instructions"].(string)
+				hello["instructions"] = strings.TrimSpace(said + " " + tellTool + " gives a task to Claude Code or Antigravity. Look for it when the user asks for one of them by name.")
+			}
 			answer["result"] = hello
 		case "ping":
 			answer["result"] = object{}
@@ -569,6 +597,9 @@ func serve(t *Tool, run string) {
 			list := []object{}
 			if t.real() == codex {
 				list = append(list, codexStatusTool())
+			}
+			if t.of == nil {
+				list = append(list, tellingTools()...)
 			}
 			if s.sharing() {
 				list = append(list, sharingTools(run)...)
@@ -641,6 +672,8 @@ func (s *server) call(name string, args json.RawMessage, progress json.RawMessag
 			return "Say what has to be decided in “question”."
 		}
 		return askLead(s.run, s.part, q.Question, func() { wait("waiting for a decision") })
+	case tellTool, replyTool:
+		return s.tells(name, args, wait)
 	}
 	return "This is only a status line."
 }

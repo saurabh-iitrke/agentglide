@@ -261,7 +261,7 @@ func (h *Host) words(w *wish) {
 	}
 	f := &field{hint: "Say in your own words what you want"}
 	f.put(w.rough)
-	c := &card{title: "Improve a prompt", field: f, enter: "make it clear", below: "choose who does it", esc: "back", close: back}
+	c := &card{title: "Improve a prompt", field: f, enter: "make it clear", below: "choose tools", esc: "back", close: back}
 	about := pick(w.why == "", "Your request becomes a clear prompt before any work begins.", w.why)
 	c.rows = func() []row {
 		c.sub = append([]string{about}, missing...)
@@ -451,7 +451,8 @@ func (h *Host) workers(head string, do func(*Tool)) (out []row) {
 // stops are the places on its way, for the picture.
 func (w *wish) stops(h *Host) []stop {
 	out := []stop{{name: "You", at: past, does: []string{"your words"}}}
-	if w.stage == wishAsks {
+	idle := w.stage == wishWorks && w.kids[w.at] != nil && w.kids[w.at].asksNow()
+	if idle || w.stage == wishAsks {
 		out[0].at, out[0].way, out[0].does = now, comesBack, []string{"your turn"}
 	}
 	for i, t := range w.way {
@@ -462,8 +463,9 @@ func (w *wish) stops(h *Host) []stop {
 		if w.done[i] {
 			s.at, s.does[0] = past, pick(i == 0, "made it clear", "checked it")
 		} else if k := w.kids[i]; w.stage == wishWorks && w.at == i {
-			s.at = now
-			if k != nil && k.piece != nil {
+			if s.at, s.idle = now, idle; idle {
+				s.act = "asks you"
+			} else if k != nil && k.piece != nil {
 				s.act = strings.TrimSpace(stopwatch(k.piece.took()) + "  " + k.act)
 			}
 		}
@@ -672,7 +674,7 @@ func (h *Host) wished() {
 			k.news = i == w.at && w.waits()
 		}
 	}
-	c := &card{esc: "later", close: h.away, live: w.stage == wishWorks}
+	c := &card{esc: "later", close: h.away}
 	c.art = func(t theme, in int) [][]span { return track(t, in, w.stops(h)) }
 	switch w.card = c; w.stage {
 	case wishWords: // from the start, with a tool that has not heard of it
@@ -703,12 +705,30 @@ func quoted(words string) func(in int) []string {
 	}
 }
 
-// beingDone is while somebody works on it.
+// beingDone is while somebody works on it. The user has nothing to choose then, unless
+// that one asks something.
 func (h *Host) beingDone(w *wish, c *card) {
 	c.esc = "close"
-	c.page = quoted(w.rough)
+	c.page = func(in int) []string {
+		out := quoted(w.rough)(in)
+		if c.live {
+			out = append(out, "")
+			for _, l := range wrap("You can close this. You hear when it is ready.", in) {
+				out = append(out, soft(l))
+			}
+		}
+		return out
+	}
+	if n := len(w.asks); n > 0 {
+		c.arrows, c.goes = "←", pick(n == 1, "change your answer", "change an answer")
+	}
 	c.side = w.back(h)
-	c.rows = func() (out []row) {
+	c.stop = func() { // what was there before comes back: their words, or the prompt
+		h.cancel(w.doing)
+		w.kids[w.at] = nil
+		h.heard(w, w.at, nil, "You have stopped it.")
+	}
+	c.rows = func() []row {
 		if c.sub = nil; w.at == 0 && slices.ContainsFunc(w.asks, func(q *question) bool { return q.said != q.told }) {
 			c.sub = []string{"Your new answer goes in next."}
 		}
@@ -718,15 +738,10 @@ func (h *Host) beingDone(w *wish, c *card) {
 			h.follow(k)
 		}
 		c.title = w.way[w.at].Name + pick(w.at == 0, " makes your prompt clear", " checks your prompt")
-		if k != nil && k.asksNow() {
-			out = append(out, row{mark: "●", tone: k.tool.Colour, label: "Answer " + k.tool.Name, note: "it asks you something", hot: true, pick: func() { h.glance(k) }})
+		if c.live = k == nil || !k.asksNow(); c.live {
+			return nil
 		}
-		out = append(out, row{label: pick(h.front == nil, "Back to the start", "Go on working"), note: "you hear when it is ready", pick: h.away},
-			row{label: "Stop it", note: "nothing is sent", pick: func() {
-				h.forget()
-				h.away()
-			}})
-		return append(out, w.given(h, "Your answers", h.wished)...)
+		return []row{{mark: "●", tone: k.tool.Colour, label: "Answer " + k.tool.Name, note: "it asks you something", hot: true, pick: func() { h.glance(k, h.wished) }}}
 	}
 }
 
@@ -763,7 +778,11 @@ func (h *Host) toAnswer(w *wish, c *card, i int) {
 			r.mark, r.tone, r.note = "✓", green, "“"+short(own, 40)+"”"
 		}
 		if out = append(out, r); q.said == "" {
-			out = append(out, w.given(h, "Your answers", from)...)
+			list := w.given(h, from)
+			if len(list) > 0 {
+				list[0].head, list[0].corner = "Your answers", "enter to change"
+			}
+			out = append(out, list...)
 		}
 		return out
 	}
@@ -795,7 +814,7 @@ func (h *Host) show(w *wish, i int, from func()) {
 }
 
 // given lists what the user has answered, with the way back to each question.
-func (w *wish) given(h *Host, head string, from func()) (out []row) {
+func (w *wish) given(h *Host, from func()) (out []row) {
 	most := 0
 	for i, q := range w.asks {
 		if q.said != "" {
@@ -806,24 +825,25 @@ func (w *wish) given(h *Host, head string, from func()) (out []row) {
 	for i := range out { // what they have said matters more here than what they were asked
 		out[i].needs = most
 	}
-	if len(out) > 0 && head != "" {
-		out[0].head, out[0].corner = head, "enter to change"
-	}
 	return out
 }
 
-// answers is the same as a card.
+// answers is the same as a card. If there is only one, it is the question itself.
 func (w *wish) answers(h *Host) {
+	if len(w.asks) == 1 {
+		h.show(w, 0, h.wished)
+		return
+	}
 	h.open(&card{title: "Your answers", enter: "change", esc: "back", close: h.wished, rows: func() []row {
-		return w.given(h, "", func() { w.answers(h) })
+		return w.given(h, func() { w.answers(h) })
 	}})
 }
 
-// back is the way from what comes after the questions to the last of them.
+// back is the way there from what comes after the questions.
 func (w *wish) back(h *Host) func(by int) {
 	return func(by int) {
-		if n := w.open(); by < 0 && n > 0 {
-			h.show(w, n-1, h.wished)
+		if by < 0 && len(w.asks) > 0 {
+			w.answers(h)
 		}
 	}
 }
@@ -865,7 +885,7 @@ func (h *Host) toSend(w *wish, c *card) {
 		if n := len(w.asks); n > 0 {
 			r := row{label: "Change an answer", note: fmt.Sprintf("you gave %d", n), pick: func() { w.answers(h) }}
 			if n == 1 {
-				r = row{label: "Change your answer", note: "“" + short(w.asks[0].said, 40) + "”", pick: func() { h.show(w, 0, h.wished) }}
+				r.label, r.note = "Change your answer", "“"+short(w.asks[0].said, 40)+"”"
 			}
 			out = append(out, r)
 		}

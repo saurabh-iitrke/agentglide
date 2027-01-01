@@ -144,6 +144,7 @@ type Host struct {
 	card   *card
 	drawn  time.Time // when the card was last drawn
 	stale  bool      // the tool behind it has drawn something since
+	moves  bool      // the next picture of what moves on it is on its way
 	notice []span    // something to say in the line at the bottom
 	until  time.Time // for how long
 
@@ -182,6 +183,7 @@ type Host struct {
 	looked     time.Time // and when these files were counted
 
 	due     []*errand // parts that are done, and the tool that gave them away has not asked yet
+	queue   []*errand // for a tool that the user has named, and that still has something else to do
 	last    *child    // the one that was open to the end
 	parting []string  // what to print when all is closed
 }

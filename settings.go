@@ -61,6 +61,17 @@ func (s settings) hotkey() (Hotkey, bool) {
 	return ParseHotkey(firstKey)
 }
 
+// chosen is the user's choice of a model for a tool. ok is false when they have made none,
+// or it does not hold any more; then the tool's own counts.
+func (s *settings) chosen(t *Tool) (u use, ok bool) {
+	o := loadOffer(t)
+	c, ok := s.Models[t.ID]
+	if _, there := o.find(c.Model); !ok || !there || c.Own != o.Own {
+		return o.Own, false
+	}
+	return c.use, true
+}
+
 // rows are the lines of the settings screen: what each is called, how it stands,
 // and what enter does.
 func (s *settings) rows() []row {

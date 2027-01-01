@@ -198,9 +198,26 @@ func TestWhatToolsMayDo(t *testing.T) {
 		{codex, setup{helper: true}, nil, []string{"--sandbox", "--ask-for-approval"}},
 		{antigravity, reads, []string{`"command(rm)","write_file(*)"`, "command(git status)"}, []string{"share)", "ask)"}},
 		{antigravity, setup{helper: true}, []string{"agentglide' ask)"}, []string{"share)", "write_file"}},
-		{antigravity, setup{}, []string{"agentglide' share)", "agentglide' answers)", "agentglide' decide)", `"deny":["command(rm)"]`}, []string{"write_file"}},
+		{antigravity, setup{}, []string{"agentglide' share)", "agentglide' answers)", "agentglide' decide)", "agentglide' tell)", "agentglide' reply)", `"deny":["command(rm)"]`}, []string{"write_file"}},
 	} {
 		got := flags(p.tool, p.s)
+		has(t, got, p.has...)
+		lacks(t, got, p.not...)
+	}
+	// Without a window nobody can be asked.
+	for _, p := range []struct {
+		tool     *Tool
+		o        order
+		has, not []string
+	}{
+		{claude, order{Reads: true}, []string{"--permission-mode\ndontAsk", `"deny":["Edit","Write","NotebookEdit"]`}, []string{"sandbox"}},
+		{claude, order{}, []string{"--permission-mode\nacceptEdits", `"sandbox":{"autoAllowBashIfSandboxed":true,"enabled":true}`}, []string{"dangerously", "bypass"}},
+		{codex, order{Reads: true}, []string{"--sandbox\nread-only"}, nil},
+		{codex, order{}, []string{"--sandbox\nworkspace-write"}, []string{"dangerously", "danger-full-access"}},
+		{antigravity, order{Reads: true}, []string{"--mode\naccept-edits", `"command(rm)","write_file(*)"`, `"command(git status)"`, `"command(git diff)"`}, nil},
+		{antigravity, order{}, nil, []string{"--mode", "--settings", "dangerously"}},
+	} {
+		got := strings.Join(p.tool.Alone(&p.o, nil), "\n")
 		has(t, got, p.has...)
 		lacks(t, got, p.not...)
 	}

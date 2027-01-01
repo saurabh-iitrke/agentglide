@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // Which model a tool uses, and how hard it thinks, the user can choose for each
@@ -62,6 +63,31 @@ func (o offer) find(name string) (model, bool) {
 		return model{}, false
 	}
 	return o.Models[i], true
+}
+
+// named finds a model by what people call it: a part of its name is enough. The tools put
+// their newest first. Its effort can be the last word.
+func (o offer) named(name string) (m model, effort string, ok bool) {
+	if m, ok = o.find(name); ok {
+		return m, "", true
+	}
+	split := func(s string) []string {
+		return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return r != '.' && !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+	}
+	want := split(name)
+	for range 2 {
+		for _, m := range o.Models {
+			has := split(m.ID + " " + m.Full + " " + m.Name)
+			if len(want) > 0 && !slices.ContainsFunc(want, func(w string) bool { return !slices.Contains(has, w) }) {
+				return m, effort, true
+			}
+		}
+		if len(want) < 2 || !slices.Contains(efforts, want[len(want)-1]) {
+			break
+		}
+		want, effort = want[:len(want)-1], want[len(want)-1]
+	}
+	return model{}, "", false
 }
 
 // level is the place of an effort among those of the model, or -1 when nothing is
@@ -264,17 +290,6 @@ func noteModel(run string, t *Tool, now inUse) {
 	}
 }
 
-// chosen is the user's choice for a tool. ok is false when they have made none, or
-// it does not hold any more; then the tool's own counts.
-func (h *Host) chosen(t *Tool) (u use, ok bool) {
-	o := loadOffer(t)
-	c, ok := h.set.Models[t.ID]
-	if _, there := o.find(c.Model); !ok || !there || c.Own != o.Own {
-		return o.Own, false
-	}
-	return c.use, true
-}
-
 // uses is the model of a tool and its effort: what it reports while it is open, or
 // else what it will be opened with.
 func (h *Host) uses(t *Tool) (m model, effort string, ok bool) {
@@ -286,7 +301,7 @@ func (h *Host) uses(t *Tool) (m model, effort string, ok bool) {
 		}
 		return m, now.Effort, m.Name != ""
 	}
-	u, _ := h.chosen(t)
+	u, _ := h.set.chosen(t)
 	m, ok = o.find(u.Model)
 	return m, pick(u.Effort == "", m.Usual, u.Effort), ok
 }
@@ -300,12 +315,20 @@ func (h *Host) with(t *Tool) string {
 	return m.Name + pick(effort == "", "", " · "+effort)
 }
 
+// draws is whether a group of limits counts for a model, and not for all of the tool's.
+func (m model) draws(t *Tool, group string) bool {
+	if t.real() == antigravity {
+		return group != "" && agyGroup(m.ID) == group
+	}
+	return group != "" && strings.HasPrefix(m.Name, group)
+}
+
 // modelLeft is what is left of the limits that a model has for itself, or shares
 // with only some of the tool's models.
 func (h *Host) modelLeft(t *Tool, m model) string {
 	now, u := time.Now().Unix(), h.usage(t)
 	for _, w := range u.live(now) {
-		if w.Group == "" || t.real() == antigravity && agyGroup(m.ID) != w.Group || t.real() != antigravity && !strings.HasPrefix(m.Name, w.Group) {
+		if !m.draws(t, w.Group) {
 			continue
 		}
 		if until := u.fullUntil(w.Group, now); until > 0 {

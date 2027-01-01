@@ -32,7 +32,7 @@ func (h *Host) advice() (out []row) {
 		} else if c.piece != nil && c.piece.What != "" {
 			about = "about “" + short(c.piece.What, 26) + "”"
 		}
-		add(c.tool, true, "Answer "+c.tool.Name, about, func() { h.glance(c) })
+		add(c.tool, true, "Answer "+c.tool.Name, about, func() { h.glance(c, h.away) })
 	}
 	if w := h.wish; w.waits() {
 		add(w.face(), true, pick(w.stage == wishAsks, "Answer for your prompt", "Your prompt is ready"), "“"+short(w.rough, 34)+"”", h.wished)

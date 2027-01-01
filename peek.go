@@ -9,12 +9,12 @@ import (
 // says so, and a click or the menu key pressed twice opens the question over the tool
 // that they are in: a window onto the other one, which gets the keys until it goes on.
 
-// glance opens that window.
-func (h *Host) glance(c *child) {
+// glance opens that window. then is what comes after it.
+func (h *Host) glance(c *child, then func()) {
 	if c.ended || c == h.front {
 		return
 	}
-	h.open(&card{peek: c, enter: h.key.Name, close: h.away, over: func() bool {
+	h.open(&card{peek: c, enter: h.key.Name, close: then, over: func() bool {
 		if c.ended {
 			return true
 		}
@@ -113,7 +113,7 @@ func (h *Host) clicked(t token) {
 	}
 	if c == nil {
 		if o := h.other(); o != nil && o.asksNow() {
-			h.glance(o)
+			h.glance(o, h.away)
 		} else {
 			h.menu()
 		}

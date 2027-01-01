@@ -31,6 +31,7 @@ type row struct {
 	ready        bool                        // a tool that can be used now
 	boxed, brief bool                        // where there is room, next to the others like it: in a box, or only as words
 	goesOn       bool                        // and from this box to the next one
+	wraps        bool                        // there is no more room there: it begins another line
 	advice       bool                        // agentglide suggests it
 	stops        []stop                      // the picture while the cursor is on it
 	tool         *Tool                       // its model can be changed from here
@@ -60,6 +61,7 @@ type card struct {
 	enter, esc    string          // what these keys do
 	done          func()          // the text is written
 	close         func()
+	stop          func()                                        // ends what is being done
 	jump          bool                                          // the menu key goes to the other tool
 	raw           func(b []byte) (used bool)                    // sees what is typed before anything else
 	scale         func() (name string, levels []string, at int) // something to set with ← and →
@@ -113,14 +115,46 @@ func (c *card) remake() {
 // group is where the things that share a line with this one begin and end.
 func (c *card) group(i int) (from, to int) {
 	from, to = i, i+1
-	same := func(a, b row) bool { return (a.boxed || a.brief) && a.boxed == b.boxed && a.brief == b.brief }
-	for c.wide && from > 0 && c.list[from].head == "" && same(c.list[from], c.list[from-1]) {
+	next := func(i int) bool { // to the one before it
+		a, b := c.list[i], c.list[i-1]
+		return c.wide && a.head == "" && !a.wraps && (a.boxed || a.brief) && a.boxed == b.boxed && a.brief == b.brief
+	}
+	for from > 0 && next(from) {
 		from--
 	}
-	for c.wide && to < len(c.list) && c.list[to].head == "" && same(c.list[to], c.list[to-1]) {
+	for to < len(c.list) && next(to) {
 		to++
 	}
 	return from, to
+}
+
+// words are what a brief row shows.
+func (r row) words(here bool) []span {
+	return []span{{pick(here, bold, ""), pick(here, "▌", " ") + r.label}, {pick(r.hot, green, faint), pick(r.note == "", "", " "+r.note)}, {"", " "}}
+}
+
+// beside finds out which brief rows have room next to each other on w columns, and how
+// far apart: closer if that saves a line.
+func (c *card) beside(w int) (between int) {
+	for _, between = range []int{2, 1, 2} {
+		x, fits := 0, true
+		for i := range c.list {
+			r := &c.list[i]
+			if r.wraps = false; !r.brief {
+				x = 0
+				continue
+			}
+			n := wide(r.words(false))
+			if r.wraps = x > 0 && x+n > w; r.wraps {
+				x, fits = 0, false
+			}
+			x += n + between
+		}
+		if fits {
+			break
+		}
+	}
+	return between
 }
 
 // move takes the cursor to the line over or under it. Where things are next to each
@@ -236,6 +270,7 @@ func (c *card) lines(t theme, w, rows, tight int) (out []string) {
 	}
 	in := w - 6 // between the margins
 	c.spots, c.wide = nil, tight == 0 && w >= 74
+	between := c.beside(w - 4)
 
 	out = append(out, "\x1b[0"+edge+paper+"m╭"+strings.Repeat("─", w-2)+"╮")
 	title := []span{{"", "  "}, {bold, c.title}}
@@ -255,6 +290,9 @@ func (c *card) lines(t theme, w, rows, tight int) (out []string) {
 		for _, l := range c.art(t, in) {
 			add(paper, append([]span{{"", "  "}}, l...)...)
 		}
+		gap()
+	} else if c.live {
+		add(paper, append([]span{{"", "  "}}, t.flow(stop{}.tint(t), stop{}.tint(t), in)...)...)
 		gap()
 	}
 	if f := c.field; f != nil && in >= 8 {
@@ -328,14 +366,18 @@ func (c *card) lines(t theme, w, rows, tight int) (out []string) {
 				raw(t.write(paper, []span{{"", "  "}}, 2) + s + t.write(paper, nil, w-4-in))
 			})
 		case c.wide && r.brief:
-			line, x := t.write(paper, []span{{"", " "}}, 1), 1
+			line, x := t.write(paper, nil, 1), 1
 			for j, r := range group {
+				if j > 0 {
+					line += t.write(paper, nil, between)
+					x += between
+				}
 				here := c.here(a + j)
-				spans := []span{{pick(here, bold, ""), pick(here, "▌", " ") + r.label}, {pick(r.hot, green, faint), pick(r.note == "", "", " "+r.note)}, {"", " "}}
-				n := wide(spans)
-				line += t.write(pick(here, chosen, paper), spans, n) + t.write(paper, nil, 2)
+				words := r.words(here)
+				n := wide(words)
+				line += t.write(pick(here, chosen, paper), words, n)
 				c.spots = append(c.spots, area{x + 1, len(out), n, 1, a + j})
-				x += n + 2
+				x += n
 			}
 			raw(line + t.write(paper, nil, w-2-x))
 		default:
@@ -363,6 +405,9 @@ func (c *card) lines(t theme, w, rows, tight int) (out []string) {
 	if keys := c.keys(); keys != nil {
 		if tight < 2 {
 			out = append(out, "\x1b[0"+edge+paper+"m│\x1b[0"+t.shade(.17)+paper+"m"+strings.Repeat("─", w-2)+"\x1b[0"+edge+paper+"m│")
+		}
+		for len(keys) > 2 && wide(keys) > in { // the way out is the last one, and has to be readable
+			keys = keys[3:]
 		}
 		add(paper, append([]span{{"", "  "}}, trim(keys, in)...)...)
 	}
@@ -434,7 +479,7 @@ func (r row) spans(t theme, in, mark, label int, here bool) []span {
 	end := r.end
 	if end == nil {
 		if text := r.right; r.bar {
-			end = append(t.gauge(r.left, 8), span{"", fmt.Sprintf("%5.0f%%%s", r.left, text)})
+			end = append(t.gauge(r.left, pick(in < 52, 6, 8)), span{"", fmt.Sprintf("%5.0f%%%s", r.left, text)})
 		} else {
 			end = []span{{pick(r.soft || r.off && !r.plain, faint, ""), text}}
 		}
@@ -529,6 +574,9 @@ func (c *card) keys() (out []span) {
 		if c.list[c.sel].tool != nil {
 			add("m", "model")
 		}
+	}
+	if c.stop != nil {
+		add(ctrlC.Name, "stop")
 	}
 	if c.close != nil {
 		add("esc", c.esc)
@@ -647,6 +695,14 @@ func (h *Host) draw() {
 		h.tty.keyboard(1, 0)
 	}
 	h.drawn, h.stale = time.Now(), false
+	if h.card.live && !h.moves {
+		h.moves = true
+		h.after(frame, func() {
+			if h.moves = false; h.card != nil && h.card.live {
+				h.draw()
+			}
+		})
+	}
 }
 
 func (d *display) fit(c *card) ([]string, int) { return c.draw(d.theme, d.cols, d.rows) }
@@ -750,6 +806,10 @@ func (h *Host) typed(b []byte) {
 		return
 	} else if c.field != nil {
 		h.written(c, b)
+		return
+	}
+	if c.stop != nil && ctrlC.press(b) {
+		c.stop()
 		return
 	}
 	text := len(readKeys(b)) > 8 // not keys for a card, but it can come after a choice

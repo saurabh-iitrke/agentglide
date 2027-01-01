@@ -91,7 +91,11 @@ func anyKeys(t *testing.T, seed uint64) {
 			for range r.IntN(4) {
 				way = append(way, some("\t", "\t\t", "\t\t\t", "\x1b[B"), "\r", some("\x1b[A", "\x1b[B", "\x1b[B\x1b[B"), "\r", some("\x1b[B", "\x1b[D", "\x1b[C", "\x1b"), some("\r", ""))
 			}
-			for _, k := range append(way, "\r", "\r") {
+			way = append(way, "\r", "\r")
+			if r.IntN(3) == 0 { // and stops it, at once or a little later
+				way = append(way, some("", " ", "\x1b[D"), "\x03", some("", "\r"))
+			}
+			for _, k := range way {
 				press(k, 40+r.IntN(120))
 			}
 		case n < 92:

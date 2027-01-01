@@ -93,6 +93,7 @@ type stop struct {
 	tool *Tool    // nil for the user
 	does []string // what they do, and more about it
 	act  string   // what they do right now, in place of the second of these
+	idle bool     // nothing, as they wait for the user
 	at   int      // where the work is, seen from here
 	off  bool     // nobody does this
 	way  string   // how the line goes on from here, if it is not simply done or ahead
@@ -123,18 +124,35 @@ func (s stop) tone() string {
 	return bold
 }
 
-// run draws n columns of a line that goes from one colour to another. bright is where
-// something moves along it, or -1.
-func (t theme) run(from, to colour, n, bright int) (out []span) {
+// run draws n columns of a line that goes from one colour to another.
+func (t theme) run(from, to colour, n int) (out []span) {
 	if noColor {
 		return []span{{"", strings.Repeat("━", max(0, n))}}
 	}
 	for i := range n {
+		out = append(out, span{pen{fg: t.blend(to, from, float64(i)/float64(max(1, n-1)))}.style(), "━"})
+	}
+	return out
+}
+
+// frame is how long each picture of something that moves stays.
+const frame = 90 * time.Millisecond
+
+// flow draws the same as a line of dots with light that runs along it: somebody is at
+// work.
+func (t theme) flow(from, to colour, n int) (out []span) {
+	const apart, long = 14, 8 // from one light to the next, and how far it takes to fade
+	at := int(time.Now().UnixMilli() / frame.Milliseconds())
+	for i := range n {
+		light := max(0, 1-float64((at-i)%apart)/long)
 		c := t.blend(to, from, float64(i)/float64(max(1, n-1)))
-		if d := i - bright; bright >= 0 && d >= -2 && d <= 0 && t.known() {
-			c = t.blend(t.fg, c, 1+float64(d)*.3)
+		if t.known() {
+			c = t.blend(full(c), t.bg, .34+.66*light)
+		} else if light == 0 {
+			out = append(out, span{faint, "⠤"})
+			continue
 		}
-		out = append(out, span{pen{fg: c}.style(), "━"})
+		out = append(out, span{pen{fg: c}.style(), "⠶"})
 	}
 	return out
 }
@@ -181,15 +199,13 @@ func track(t theme, w int, stops []stop) (out [][]span) {
 		case s.way == apartNow:
 			line = append(line, span{"", strings.Repeat(" ", n)})
 		case s.way == goesOn:
-			line = append(append(line, t.run(s.tint(t), next.tint(t), n-1, -1)...), span{next.tone(), "▸"})
+			line = append(append(line, t.run(s.tint(t), next.tint(t), n-1)...), span{next.tone(), "▸"})
 		case s.way == comesBack:
-			line = append(append(line, span{s.tone(), "◂"}), t.run(s.tint(t), next.tint(t), n-1, -1)...)
+			line = append(append(line, span{s.tone(), "◂"}), t.run(s.tint(t), next.tint(t), n-1)...)
+		case next.at == now && !next.idle:
+			line = append(line, t.flow(s.tint(t), next.tint(t), n)...)
 		case next.at != ahead:
-			bright := -1
-			if next.at == now { // the work comes in
-				bright = int(time.Now().UnixMilli()/60) % (n + 12)
-			}
-			line = append(line, t.run(s.tint(t), next.tint(t), n, bright)...)
+			line = append(line, t.run(s.tint(t), next.tint(t), n)...)
 		default:
 			line = append(line, span{quiet, strings.Repeat("─", n)})
 		}

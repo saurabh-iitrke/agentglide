@@ -126,7 +126,7 @@ func (h *Host) scope() (out []kind) {
 		}
 	}
 	for _, c := range h.kids {
-		if e := c.errand; e != nil && e.then == nil {
+		if e := c.errand; e != nil && e.then == nil && e.Told == nil {
 			add(e.kind)
 		}
 	}
