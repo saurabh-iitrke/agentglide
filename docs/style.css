@@ -23,8 +23,8 @@
 body {
   background: var(--paper);
   color: var(--ink);
-  margin: auto;
-  width: min(88%, 1120px);
+  margin: 0;
+  --gutter: max(6%, (100% - 1120px) / 2);
   font: 400 18px/1.42 "Anek Latin", sans-serif;
 }
 h1,h2,p,dl,dd,figure { margin: 0 }
@@ -32,8 +32,8 @@ a, button { color: var(--ink); text-underline-offset: .17em; text-decoration-thi
 a:hover, button:hover { text-decoration-thickness: 2px }
 button { background: none; padding: 0; border: 0; font: inherit; cursor: pointer }
 :focus-visible, .choice:focus-visible + label { outline: 2px solid var(--ink); outline-offset: 3px }
-header,.name,.install,.run,.controls,footer nav { display: flex; align-items: center }
-header { padding: 27px 0 49px; justify-content: space-between; font-weight: 500 }
+.mast,.name,.install,.run,.controls,footer nav { display: flex; align-items: center }
+.mast { padding: 27px 0 36px; justify-content: space-between; font-weight: 500 }
 .name { gap: 10px; font-size: 25px; font-weight: 670; letter-spacing: -.035em; text-decoration: none }
 .name svg { width: 1.16em; height: .88em; margin-bottom: .12em }
 h1,h2 { font-weight: 600; line-height: 1.05; letter-spacing: -.027em }
@@ -41,7 +41,7 @@ h1 { font-size: clamp(38px, 4.1vw, 52px) }
 h1 span { display: block }
 h2 { font-size: 32px }
 .lead { margin: 19px 0 24px; max-width: 610px; text-wrap: balance; font-size: 20px; line-height: 1.35 }
-main:not(.guide) .lead { max-width: 620px; text-wrap: pretty }
+.opening:not(.guide-head) .lead { max-width: 620px; text-wrap: pretty }
 .install { gap: 22px; color: var(--soft); font-size: 17px }
 code,kbd,.press { font: .84em/1.5 var(--mono) }
 .run {
@@ -54,7 +54,30 @@ code,kbd,.press { font: .84em/1.5 var(--mono) }
 .run button::before { content: ""; position: absolute; left: 0; top: 10px; height: 24px; border-left: 1px solid var(--line) }
 .run button:hover { text-decoration: underline }
 .run:has(button[hidden]) { padding-right: 17px }
-#features { margin-top: 48px }
+/* The top stands on the three colours, from edge to edge. */
+.opening, .showcase { padding-inline: var(--gutter); position: relative; isolation: isolate }
+main.guide, main > :is(.comparison,.more,.pair), footer { margin-inline: var(--gutter) }
+.bands { display: grid; grid-template-columns: 1fr 1fr 1fr; pointer-events: none }
+.bands > span:first-child { background: #f69262 }
+.bands > span:nth-child(2) { background: #55d0a0 }
+.bands > span:last-child { background: #7ab6f6 }
+.sky { position: absolute; inset: 0; z-index: -1 }
+.closing, .meter { height: 8px }
+.opening {
+  --ink: #000; --soft: #000; --line: rgb(0 0 0 / 20%); color: #000; color-scheme: light;
+  padding-bottom: 40px;
+}
+.name path:last-child { fill: #fff; opacity: 1 }
+.install .run { background: #fff; border-color: #fff; border-radius: 0 }
+/* The bar under the terminal: the tool at work has the wide part. */
+.showcase { padding-top: 38px; --split: 4fr 1fr 1fr }
+.showcase[data-tool="codex"], .showcase:has(#prompt:checked) { --split: 1fr 4fr 1fr }
+.showcase[data-tool="antigravity"], .showcase:has(#share:checked) { --split: 1fr 1fr 4fr }
+.meter { grid-template-columns: var(--split) }
+@media (prefers-reduced-motion: no-preference) {
+  .meter { transition: grid-template-columns .5s ease-in-out }
+}
+
 .demo {
   display: grid; grid-template-columns: 31.5% minmax(0, 1fr); column-gap: 3.5%;
   position: relative; margin-top: 26px;
@@ -76,7 +99,7 @@ code,kbd,.press { font: .84em/1.5 var(--mono) }
 .choice:checked + label + figure, .option[aria-pressed=true] + figure { display: block }
 .screen {
   aspect-ratio: 768 / 568; width: 100%;
-  border-radius: 8px; background: var(--terminal) center / contain no-repeat;
+  background: var(--terminal) center / contain no-repeat;
   overflow: hidden; position: relative;
 }
 .screen:empty { background-image: var(--wide) }
@@ -119,7 +142,7 @@ details p { max-width: 650px; padding: 0 0 22px; color: var(--soft) }
 footer { font-size: 16px; color: var(--soft); padding: 32px 0 54px }
 footer nav { gap: 10px 24px; flex-wrap: wrap; font-size: 17px; margin-bottom: 20px }
 footer p + p { margin-top: 3px }
-.guide .lead { max-width: 740px }
+.guide-head .lead { max-width: 740px; margin-bottom: 0 }
 .guide .intro { margin: 42px 0 20px }
 .guide .pair { margin-top: 48px }
 .guide h2 { font-size: 28px; line-height: 1.15 }
@@ -141,8 +164,7 @@ footer p + p { margin-top: 3px }
 .ways td:nth-child(2),.ways td:last-child { width: 23% }
 @media (max-width: 1023px) {
   :root { --side: 206px; --gap: 22px }
-  body { width: 92% }
-  header { padding-bottom: 42px }
+  body { --gutter: 4% }
   dl { grid-template-columns: 184px auto }
   dl code,dl kbd { font-size: 14px }
 }
@@ -170,19 +192,18 @@ footer p + p { margin-top: 3px }
   .ways b { font-weight: 400 }
 }
 @media (max-width: 759px) {
-  body { width: auto; margin: 0 2%; font-size: 17px }
-  header, footer, main:not(.guide) > :not(.demo), .demo .option, .demo figcaption { margin-inline: 4vw }
-  main.guide { margin-inline: 4vw }
-  header { padding: 20px 0 38px }
+  body { --gutter: 6%; font-size: 17px }
+  .opening { padding-bottom: 28px }
+  .showcase { padding-inline: 2%; padding-top: 30px }
+  #features, .demo .option, .demo figcaption { margin-inline: 4vw }
+  .mast { padding: 20px 0 36px }
   .name { font-size: 23px }
   h1 { font-size: clamp(33px, 8.8vw, 42px); text-wrap: balance }
   h1 span { display: inline }
   h2 { font-size: 29px }
   .lead { font-size: 18px; margin: 17px 0 21px }
   .install { align-items: flex-start; flex-direction: column; gap: 10px; font-size: 16px }
-  #features { margin-top: 36px }
   .option { width: calc(100% - 8vw) }
-  .screen { border-radius: 5px }
   .controls { gap: min(1.8vw, 12px); font-size: min(3.75vw, 15px); white-space: nowrap }
   .controls button { min-width: 2.55em; text-align: left }
   .press { font-size: 12px }

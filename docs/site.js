@@ -23,6 +23,7 @@ for (const button of document.querySelectorAll('[data-copy]')) {
 
 const demo = document.querySelector('.demo')
 if (demo) {
+  const showcase = demo.closest('.showcase')
   const phone = matchMedia('(max-width: 599px)')
   const reduce = matchMedia('(prefers-reduced-motion: reduce)')
   const options = [...demo.querySelectorAll('label')].map((label, index) => {
@@ -62,6 +63,9 @@ if (demo) {
     last = index
     screenEl.innerHTML = screenSVG(film,index)
     press.textContent = film.frames[index][4]
+    const time = film.frames[reduce.matches ? film.still : index][0]
+    const tool = film.tools.findLast(([start]) => start <= time)[1]
+    if (showcase.dataset.tool !== tool) showcase.dataset.tool = tool
   }
   function advance(now) {
     if (tick != null) elapsed += now-tick
