@@ -28,58 +28,113 @@
 </header>
 <main>
   <h1>Claude Code, Codex and Antigravity <span>in one terminal tab</span></h1>
-  <p class="lead">One key switches between them. The next tool knows what you asked for, what is done and what failed.</p>
+  <p class="lead">agentglide is a free tool for your terminal. It keeps all three open and passes your work from one to the next. When one reaches its limit, another goes on, and you don't have to explain anything again.</p>
   <div class="install">
     <div class="run"><code>npx agentglide</code><button type="button" data-copy="npx agentglide" hidden>Copy</button></div>
-    <p>Free and open source, for Mac and Linux</p>
+    <p>Open source, for Mac and Linux. You use your own accounts.</p>
   </div>
 
-  <section class="demo" aria-label="Terminal demos">
+  <h2 id="features">What you can do with it</h2>
+  <section class="demo" aria-labelledby="features">
     <input class="choice" type="radio" name="demo" id="limit" checked>
-    <label class="option" for="limit">Go on at a limit</label>
+    <label class="option" for="limit">
+      <span>Go on at a limit</span>
+      <span id="limit-info">When Claude Code reaches its limit, Codex or Antigravity goes on with the same work. Claude gets it back later.</span>
+    </label>
     <figure data-scene="limit">
       <div class="screen" role="img" aria-label="When Claude Code runs low, Codex picks up the work and hands it back." style="--wide:url('scenes/limit72.svg');--narrow:url('scenes/limit68.svg')"></div>
       <figcaption>
-        <p>When Claude Code runs low, Codex picks up the work and hands it back.</p>
         <div class="controls"><button type="button" hidden>Play</button><span class="press" aria-hidden="true"></span><span>demo, prepared answers</span></div>
       </figcaption>
     </figure>
     <input class="choice" type="radio" name="demo" id="prompt">
-    <label class="option" for="prompt">Improve a prompt</label>
+    <label class="option" for="prompt">
+      <span>Improve a prompt</span>
+      <span id="prompt-info">Another model turns your rough request into a clear one before any work starts. It asks you what is missing.</span>
+    </label>
     <figure data-scene="prompt">
       <div class="screen" role="img" aria-label="Codex asks one question and turns your draft into a prompt for Claude Code." style="--wide:url('scenes/prompt72.svg');--narrow:url('scenes/prompt68.svg')"></div>
       <figcaption>
-        <p>Codex asks one question and turns your draft into a prompt for Claude Code.</p>
         <div class="controls"><button type="button" hidden>Play</button><span class="press" aria-hidden="true"></span><span>demo, prepared answers</span></div>
       </figcaption>
     </figure>
     <input class="choice" type="radio" name="demo" id="check">
-    <label class="option" for="check">Check the changes</label>
+    <label class="option" for="check">
+      <span>Check the changes</span>
+      <span id="check-info">A second model looks for mistakes while you stay where you are. Its answer comes back to you.</span>
+    </label>
     <figure data-scene="check">
       <div class="screen" role="img" aria-label="Codex checks the changes while you stay in Claude Code." style="--wide:url('scenes/check72.svg');--narrow:url('scenes/check68.svg')"></div>
       <figcaption>
-        <p>Codex checks the changes while you stay in Claude Code.</p>
         <div class="controls"><button type="button" hidden>Play</button><span class="press" aria-hidden="true"></span><span>demo, prepared answers</span></div>
       </figcaption>
     </figure>
     <input class="choice" type="radio" name="demo" id="share">
-    <label class="option" for="share">Give small work away</label>
+    <label class="option" for="share">
+      <span>Give small work away</span>
+      <span id="share-info">In Auto mode a lighter model writes the tests or the docs. Your main model keeps the decisions.</span>
+    </label>
     <figure data-scene="share">
       <div class="screen" role="img" aria-label="In Auto mode, Claude Code gives the test to Antigravity and you answer its question here." style="--wide:url('scenes/share72.svg');--narrow:url('scenes/share68.svg')"></div>
       <figcaption>
-        <p>In Auto mode, Claude Code gives the test to Antigravity and you answer its question here.</p>
         <div class="controls"><button type="button" hidden>Play</button><span class="press" aria-hidden="true"></span><span>demo, prepared answers</span></div>
       </figcaption>
     </figure>
     <input class="choice" type="radio" name="demo" id="usage">
-    <label class="option" for="usage">See what it used</label>
+    <label class="option" for="usage">
+      <span>See what it used</span>
+      <span id="usage-info">One menu shows what is left of every limit. A summary shows what each task took.</span>
+    </label>
     <figure data-scene="usage">
       <div class="screen" role="img" aria-label="Open Summary to see what each tool used." style="--wide:url('scenes/usage72.svg');--narrow:url('scenes/usage68.svg')"></div>
       <figcaption>
-        <p>Open Summary to see what each tool used.</p>
         <div class="controls"><button type="button" hidden>Play</button><span class="press" aria-hidden="true"></span><span>demo, prepared answers</span></div>
       </figcaption>
     </figure>
+  </section>
+
+  <section class="comparison">
+    <h2 id="changes">What changes for you</h2>
+    <p>It helps you most if you use more than one of these tools, or if you often run into a limit.</p>
+    <table aria-labelledby="changes">
+      <thead>
+        <tr><td></td><th scope="col">Without agentglide</th><th scope="col">With agentglide</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">Your limit ends in the middle of the work</th>
+          <td data-head="Without agentglide">You wait for hours, or explain everything again in another tool.</td>
+          <td data-head="With agentglide">The next tool knows what you asked for, what is done and what failed. It goes on from there.</td>
+        </tr>
+        <tr>
+          <th scope="row">You want a second opinion</th>
+          <td data-head="Without agentglide">You open another window and explain what was changed and why.</td>
+          <td data-head="With agentglide">Another model checks the changes in the same tab, and its answer comes back.</td>
+        </tr>
+        <tr>
+          <th scope="row">Your prompt was not clear</th>
+          <td data-head="Without agentglide">You notice it when the work is done. By then it has used your limit.</td>
+          <td data-head="With agentglide">You get a clear prompt first, and you read it before it is sent.</td>
+        </tr>
+        <tr>
+          <th scope="row">Tests and docs use up your best model</th>
+          <td data-head="Without agentglide">Everything runs on one limit.</td>
+          <td data-head="With agentglide">Small parts go to a lighter model. It can be from another company.</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section class="more">
+    <h2>It also does this</h2>
+    <ul>
+      <li>Answer a question from another tool without leaving yours.</li>
+      <li>Choose the model and the effort of every tool in one menu.</li>
+      <li>Keep one tool for yourself. Nothing uses its limit on its own.</li>
+      <li>Go on with a Claude Code session that you started without agentglide.</li>
+      <li>No server and no new account. Your tools keep their own sign-in and settings.</li>
+      <li>It works in Terminal, Ghostty, iTerm2 and VS Code.</li>
+    </ul>
   </section>
 
   <section class="pair">

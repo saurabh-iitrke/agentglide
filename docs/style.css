@@ -41,6 +41,7 @@ h1 { font-size: clamp(38px, 4.1vw, 52px) }
 h1 span { display: block }
 h2 { font-size: 32px }
 .lead { margin: 19px 0 24px; max-width: 610px; text-wrap: balance; font-size: 20px; line-height: 1.35 }
+main:not(.guide) .lead { max-width: 620px; text-wrap: pretty }
 .install { gap: 22px; color: var(--soft); font-size: 17px }
 code,kbd,.press { font: .84em/1.5 var(--mono) }
 .run {
@@ -53,42 +54,52 @@ code,kbd,.press { font: .84em/1.5 var(--mono) }
 .run button::before { content: ""; position: absolute; left: 0; top: 10px; height: 24px; border-left: 1px solid var(--line) }
 .run button:hover { text-decoration: underline }
 .run:has(button[hidden]) { padding-right: 17px }
-.demo,.pair { display: grid; grid-template-columns: var(--side) minmax(0, 1fr); column-gap: var(--gap) }
+#features { margin-top: 48px }
 .demo {
-  position: relative;
-  margin-top: 42px;
-  grid-template-rows: repeat(5, 51px) 1fr auto;
+  display: grid; grid-template-columns: 31.5% minmax(0, 1fr); column-gap: 3.5%;
+  position: relative; margin-top: 26px;
 }
 .choice { position: absolute; width: 1px; height: 1px; opacity: 0 }
 .option {
-  display: flex; align-items: center; position: relative; grid-column: 1;
-  cursor: pointer; color: var(--soft); font-size: 21px;
-  text-align: left; padding: 0 0 0 21px;
+  display: flex; flex-direction: column; gap: 4px; position: relative; grid-column: 1;
+  cursor: pointer; font-size: 21px; font-weight: 500; line-height: 1.2;
+  text-align: left; padding: 0 0 16px 20px;
 }
-.option:hover { color: var(--ink) }
-.choice:checked + label, .option[aria-pressed=true] { color: var(--ink); font-weight: 600 }
+.option span:last-child { color: var(--soft); font-size: 16px; font-weight: 400; line-height: 1.32; text-wrap: pretty }
+.option:hover span, .choice:checked + label span, .option[aria-pressed=true] span { color: var(--ink) }
+.choice:checked + label, .option[aria-pressed=true] { font-weight: 600 }
 .choice:checked + label::before, .option[aria-pressed=true]::before {
   content: ""; width: 8px; height: 8px; background: currentColor; border-radius: 50%;
-  position: absolute; left: 0; top: calc(50% - 5px);
+  position: absolute; left: 0; top: calc(.55em - 4px);
 }
-.demo figure { display: none }
-.choice:checked + label + figure, .option[aria-pressed=true] + figure, .demo figcaption { display: contents }
+.demo figure { display: none; grid-column: 2; grid-row: 1 / 6; min-width: 0 }
+.choice:checked + label + figure, .option[aria-pressed=true] + figure { display: block }
 .screen {
-  grid-column: 2; grid-row: 1 / 7; aspect-ratio: 768 / 568; width: 100%; align-self: start;
+  aspect-ratio: 768 / 568; width: 100%;
   border-radius: 8px; background: var(--terminal) center / contain no-repeat;
   overflow: hidden; position: relative;
 }
 .screen:empty { background-image: var(--wide) }
 .screen svg { width: 100%; height: 100%; display: block }
-.demo figcaption p {
-  grid-column: 1; grid-row: 6; align-self: start;
-  border-top: 1px solid var(--line); padding-top: 21px;
-  margin: 21px 0 0; max-width: 245px; text-wrap: pretty;
-}
-.controls { grid-column: 2; grid-row: 7; gap: 20px; font-size: 16px; color: var(--soft); min-height: 46px }
+.controls { gap: 20px; font-size: 16px; color: var(--soft); min-height: 46px }
 .controls button { min-height: 44px; text-decoration: underline; font-weight: 500 }
 .press { color: var(--ink); white-space: nowrap }
 .controls span:last-child { margin-left: auto }
+.comparison,.more { margin-top: 46px; padding-top: 42px; border-top: 1px solid var(--line) }
+.comparison p { margin-top: 14px }
+.comparison table { margin-top: 24px; width: 100%; border-collapse: collapse; text-align: left }
+.comparison th { font-weight: 580 }
+.comparison :is(th,td) { vertical-align: top; padding: 16px 0; text-wrap: pretty }
+.comparison :is(th,td):first-child { width: 26% }
+.comparison :is(th,td):nth-child(2) { width: 35%; color: var(--soft) }
+.comparison :is(th,td):not(:last-child) { padding-right: 3.5% }
+.comparison thead th { padding-top: 0; padding-bottom: 10px }
+.comparison tbody tr { border-top: 1px solid var(--line) }
+.more ul {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 13px var(--gap);
+  list-style: none; margin: 24px 0 0; padding: 0; text-wrap: pretty;
+}
+.pair { display: grid; grid-template-columns: var(--side) minmax(0, 1fr); column-gap: var(--gap) }
 .pair,footer { margin-top: 72px; padding-top: 42px; border-top: 1px solid var(--line) }
 .pair > div { min-width: 0 }
 dl { display: grid; grid-template-columns: 215px auto; gap: 16px 18px; align-items: baseline }
@@ -132,11 +143,19 @@ footer p + p { margin-top: 3px }
   :root { --side: 206px; --gap: 22px }
   body { width: 92% }
   header { padding-bottom: 42px }
-  .demo { grid-template-rows: repeat(5, 43px) 1fr auto }
-  .option { font-size: 18px; padding-left: 16px }
-  .demo figcaption p { margin: 14px 0 0; padding-top: 14px; font-size: 17px }
   dl { grid-template-columns: 184px auto }
   dl code,dl kbd { font-size: 14px }
+}
+@media (min-width: 940px) and (max-width: 1149px) {
+  .option { font-size: 19px; padding: 0 0 11px 17px }
+  .option span:last-child { font-size: 15px }
+}
+@media (max-width: 939px) {
+  .demo { display: block; margin-top: 12px }
+  .option { width: 100%; padding: 16px 0 16px 18px; font-size: 20px }
+  .option:not(:first-of-type) { border-top: 1px solid var(--line) }
+  .option::before { margin-top: 16px }
+  .demo figcaption { margin-bottom: 10px }
 }
 @media (max-width: 820px) {
   .pair { grid-template-columns: 1fr; gap: 26px }
@@ -161,16 +180,21 @@ footer p + p { margin-top: 3px }
   h2 { font-size: 29px }
   .lead { font-size: 18px; margin: 17px 0 21px }
   .install { align-items: flex-start; flex-direction: column; gap: 10px; font-size: 16px }
-  .demo { display: block; margin-top: 28px }
-  .option { width: calc(100% - 8vw); min-height: 46px; font-size: 19px; padding-left: 18px }
-  .option:not(:first-of-type) { border-top: 1px solid var(--line) }
-  .screen { margin: 7px 0 0; width: 100%; border-radius: 5px }
+  #features { margin-top: 36px }
+  .option { width: calc(100% - 8vw) }
+  .screen { border-radius: 5px }
   .controls { gap: min(1.8vw, 12px); font-size: min(3.75vw, 15px); white-space: nowrap }
   .controls button { min-width: 2.55em; text-align: left }
   .press { font-size: 12px }
-  .demo figcaption p { max-width: none; border: 0; padding-top: 0; margin: 5px 0 0 }
-  .demo figcaption { display: flex; flex-direction: column-reverse; margin-bottom: 21px }
-  .pair,footer { margin-top: 46px; padding-top: 28px }
+  .comparison table,.comparison tbody,.comparison tr { display: block }
+  .comparison thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden }
+  .comparison table { margin-top: 18px }
+  .comparison tbody tr { padding: 17px 0 }
+  .comparison tr > :is(th,td):nth-child(n) { display: block; width: auto; padding: 0 }
+  .comparison tr > td:nth-child(n) { display: grid; grid-template-columns: 29% 1fr; gap: 12px; margin-top: 10px }
+  .comparison td::before { content: attr(data-head); font-size: 16px; font-weight: 500 }
+  .more ul { grid-template-columns: 1fr; margin-top: 18px }
+  .comparison,.more,.pair,footer { margin-top: 46px; padding-top: 28px }
   .pair { gap: 22px }
   summary { font-size: 18px; padding: 13px 0 }
   .questions { margin-top: -13px }

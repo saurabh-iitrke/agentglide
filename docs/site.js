@@ -29,7 +29,9 @@ if (demo) {
     const radio = label.control
     const button = document.createElement('button')
     button.className = 'option'
-    button.textContent = label.textContent
+    button.setAttribute('aria-label', label.firstElementChild.textContent)
+    button.setAttribute('aria-describedby', label.lastElementChild.id)
+    button.append(...label.childNodes)
     button.setAttribute('aria-pressed', radio.checked)
     button.onclick = () => choose(index)
     button.onkeydown = e => {
@@ -129,7 +131,7 @@ if (demo) {
     control = panel.querySelector('button')
     observer.observe(screenEl)
     load()
-    if (!initial && matchMedia('(max-width:759px)').matches) {
+    if (!initial && matchMedia('(max-width:939px)').matches) {
       options[index].scrollIntoView({block:'nearest'})
       if (screenEl.getBoundingClientRect().bottom > innerHeight) options[index].scrollIntoView()
     }
