@@ -12,7 +12,7 @@
 <meta property="og:url" content="https://agentglide.komiclabs.dev/claude-code-usage-limit">
 <meta property="og:image" content="https://agentglide.komiclabs.dev/card.png">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="theme-color" content="#f69262">
+<meta name="color-scheme" content="light dark">
 <link rel="icon" href="icon.png" sizes="180x180" type="image/png">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon.png">
@@ -20,31 +20,21 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header class="stage" data-in="claude">
-  <div class="door claude"><p><span>Claude Code</span><small>limit reached</small></p></div>
-  <div class="door codex"><p><span>Codex</span></p></div>
-  <div class="door agy"><p><span>Antigravity</span></p></div>
-  <div class="inner">
-    <nav class="top" aria-label="Pages">
-      <a class="name" href="./"><svg viewBox="0 0 100 60" aria-hidden="true"><path d="M4 44Q34 8 96 6Q58 20 46 34Q30 34 4 44Z"/><path fill="#fff" d="M46 34Q58 20 96 6Q80 34 70 56Q62 38 46 34Z"/></svg>agentglide</a>
-      <a href="https://github.com/saurabh-iitrke/agentglide">GitHub</a>
-    </nav>
-    <div class="opening">
-      <h1><span>Claude Code usage limit reached?</span> <span>How to continue in Codex or Antigravity</span></h1>
-      <p class="lead">Nothing is lost. Your code is in the folder, and Claude Code has saved the conversation on your computer. You can wait for the reset, or go on with the same task now in another tool.</p>
-    </div>
-  </div>
+<header>
+  <a href="./" class="name"><svg aria-hidden="true" viewBox="5 12 54 41" fill="currentColor"><path d="M5 45Q22 15 59 12Q34 23 27 36Q19 36 5 45Z"/><path opacity=".48" d="M27 36Q34 23 59 12Q48 34 43 53Q38 39 27 36Z"/></svg>agentglide</a>
+  <a href="https://github.com/saurabh-iitrke/agentglide">GitHub</a>
 </header>
-
-<main class="inner guide">
+<main class="guide">
+  <h1><span>Claude Code usage limit reached?</span> <span>How to continue in Codex or Antigravity</span></h1>
+      <p class="lead">Nothing is lost. Your code is in the folder, and Claude Code has saved the conversation on your computer. You can wait for the reset, or go on with the same task now in another tool.</p>
   <p class="intro">There are four ways, and each brings something different along. I make agentglide, the third one, so read that part with this in mind.</p>
   <table class="ways">
     <thead><tr><th scope="col">Way</th><th scope="col">Goes on in</th><th scope="col">What comes along</th><th scope="col">Back to Claude Code later</th></tr></thead>
     <tbody>
-      <tr><th scope="row">Wait for the reset</th><td data-head="Goes on in"><b class="in-claude">Claude Code</b></td><td data-head="What comes along">everything</td><td data-head="Back later">you never leave</td></tr>
-      <tr><th scope="row"><code>/import</code> in Codex</th><td data-head="Goes on in"><b class="in-codex">Codex</b></td><td data-head="What comes along">the chat, and your setup if you want</td><td data-head="Back later">not built in</td></tr>
-      <tr><th scope="row">agentglide</th><td data-head="Goes on in"><b class="in-codex">Codex</b> or <b class="in-agy">Antigravity</b></td><td data-head="What comes along">a record of the work: requests, last messages, tasks, failures, files, git</td><td data-head="Back later">yes, with what has changed since</td></tr>
-      <tr><th scope="row">A note by hand</th><td data-head="Goes on in">any tool</td><td data-head="What comes along">what you write down</td><td data-head="Back later">with another note</td></tr>
+      <tr><th scope="row">Wait for the reset</th><td data-head="Goes on in"><span><b class="in-claude">Claude Code</b></span></td><td data-head="What comes along"><span>everything</span></td><td data-head="Back later"><span>you never leave</span></td></tr>
+      <tr><th scope="row"><code>/import</code> in Codex</th><td data-head="Goes on in"><span><b class="in-codex">Codex</b></span></td><td data-head="What comes along"><span>the chat, and your setup if you want</span></td><td data-head="Back later"><span>not built in</span></td></tr>
+      <tr><th scope="row">agentglide</th><td data-head="Goes on in"><span><b class="in-codex">Codex</b> or <b class="in-agy">Antigravity</b></span></td><td data-head="What comes along"><span>a record of the work: requests, last messages, tasks, failures, files, git</span></td><td data-head="Back later"><span>yes, with what has changed since</span></td></tr>
+      <tr><th scope="row">A note by hand</th><td data-head="Goes on in"><span>any tool</span></td><td data-head="What comes along"><span>what you write down</span></td><td data-head="Back later"><span>with another note</span></td></tr>
     </tbody>
   </table>
 
@@ -124,14 +114,16 @@
   </section>
   <p class="small written">Written on 25 December 2026. The agentglide steps were tried with Claude Code 2.1.358, Codex 0.180.0-alpha.5 and Antigravity 1.6.4 on macOS. The rest is from the official pages linked above, read on the same day.</p>
 </main>
-
-<footer class="end">
-  <div class="inner">
-    <p><a href="./">agentglide</a> <a href="https://github.com/saurabh-iitrke/agentglide">GitHub</a> <a href="https://www.npmjs.com/package/agentglide">npm</a> <a href="https://pypi.org/project/agentglide/">PyPI</a></p>
-    <p class="small">A personal project by Saurabh Kumar, part of <a href="https://komiclabs.dev">Komic Labs</a>.</p>
-    <p class="small">agentglide is an independent project, not made or endorsed by Anthropic, Google or OpenAI.</p>
-    <p class="small">Visits are counted without cookies.</p>
-  </div>
+<footer>
+  <nav aria-label="Project links">
+    <a href="https://github.com/saurabh-iitrke/agentglide">GitHub</a>
+    <a href="https://www.npmjs.com/package/agentglide">npm</a>
+    <a href="https://pypi.org/project/agentglide/">PyPI</a>
+    <a href="/claude-code-usage-limit">Usage limit reached?</a>
+  </nav>
+  <p>A personal project by Saurabh Kumar, part of <a href="https://komiclabs.dev">Komic Labs</a>.</p>
+  <p>An independent project, not made or endorsed by Anthropic, Google or OpenAI.</p>
+  <p>Visits are counted without cookies.</p>
 </footer>
 <script src="site.js"></script>
 <script src="visit.js"></script>

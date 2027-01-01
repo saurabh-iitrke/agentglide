@@ -14,176 +14,132 @@
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="theme-color" content="#f69262">
+<meta name="color-scheme" content="light dark">
 <link rel="icon" href="icon.png" sizes="180x180" type="image/png">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="preload" href="fonts/anek-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
-<noscript><style>.board, .hint { display: none; } .hero .hint + .small { margin-top: 18px; }</style></noscript>
 </head>
 <body>
-<header class="stage" data-in="claude">
-  <div class="door claude"><button type="button" data-to="claude"><span>Claude Code</span><small>limit reached</small></button></div>
-  <div class="door codex"><button type="button" data-to="codex"><span>Codex</span><small>89% left</small></button></div>
-  <div class="door agy"><button type="button" data-to="agy"><span>Antigravity</span><small>64% left</small></button></div>
-  <div class="inner">
-    <nav class="top" aria-label="Pages">
-      <a class="name" href="./"><svg viewBox="0 0 100 60" aria-hidden="true"><path d="M4 44Q34 8 96 6Q58 20 46 34Q30 34 4 44Z"/><path fill="#fff" d="M46 34Q58 20 96 6Q80 34 70 56Q62 38 46 34Z"/></svg>agentglide</a>
-      <a class="guide" href="claude-code-usage-limit">Usage limit reached?</a>
-      <a href="https://github.com/saurabh-iitrke/agentglide">GitHub</a>
-    </nav>
-    <div class="hero pair">
-      <div>
-        <h1>Claude Code, Codex and Antigravity in one terminal tab</h1>
-        <p class="lead">agentglide keeps all three open, and one key moves you between them. Your work comes along: the next tool knows what you asked for, what is done and what failed.</p>
-        <div class="run"><code>npx agentglide</code><button class="key" type="button" data-copy="npx agentglide" hidden>Copy</button></div>
-        <p class="small">Free and open source (MIT), for macOS and Linux. It runs the tools you already have, with your own accounts.</p>
-      </div>
-      <div class="try">
-        <div class="term asks">
-          <div class="tab"><i></i><i></i><i></i><span>~/workspace/pairwise</span><time>10:14</time></div>
-          <div class="screen"><div class="said"><p><b>Claude Code</b> <span class="dim">v2.1.358</span><br><span class="dim">Opus 5.6</span><br><span class="dim">~/workspace/pairwise</span></p><p class="ask">Now add discount codes: ten percent off with HELLO10.</p><p class="li">Three steps: the codes, the checkout, then the cart page. I start with the codes.</p><p class="li ok"><b>Write</b>(<u>src/codes.js</u>)</p><pre><span class="dim">⎿</span>  Wrote <b>5</b> lines to <b>src/codes.js</b>
-   <span class="dim">1</span> <span class="dim">// Discount codes: how much is off</span>
-   <span class="dim">2</span> <span class="red">export</span> const codes = [
-   <span class="dim">3</span>   { code: <span class="yellow">'HELLO10'</span>, percent: 10, uses: 100 },
-   <span class="dim">4</span>   { code: <span class="yellow">'FRIENDS'</span>, percent: 20, uses: 25 },
-   <span class="dim">5</span> ];</pre></div><div class="input"><span class="dim">❯</span></div><p class="mode"><span class="violet">⏵⏵ accept edits on</span> <span class="dim">(shift+tab to cycle)</span></p></div>
-          <div class="card" role="group" aria-label="Claude Code has reached its limit">
-            <p><b>Claude Code has reached its limit</b></p>
-            <p><span class="dim">It is back at 12:28. Nothing is lost.</span></p>
-            <div class="rows">
-              <button type="button" class="row codex on" data-to="codex"><b>Continue in Codex</b><span class="dim">GPT-6-Luna · xhigh</span><span class="left" style="--left:89%">89% left</span></button>
-              <button type="button" class="row agy" data-to="agy"><b>Continue in Antigravity</b><span class="dim"></span><span class="left" style="--left:64%">64% left</span></button>
-              <button type="button" class="row wait"><b>Wait for Claude Code</b><span class="dim"></span><span class="dim"><span class="wide">goes on by itself </span>at 12:28</span></button>
-            </div>
-            <p class="help"><b>↑ ↓</b> <span class="dim">move</span>  <b>enter</b> <span class="dim">choose</span>  <b>esc</b> <span class="dim">close</span></p>
-          </div>
-          <div class="foot"><span class="wide"><b class="name">agentglide</b>  </span>limit reached  <span class="dim">│</span>  <b>ctrl + space</b> <span class="dim">menu</span></div>
-        </div>
-        <button class="board" type="button" aria-label="ctrl + space: open the menu"><span class="key">ctrl</span><span class="key">space</span></button>
-        <p class="hint" aria-live="polite">Claude Code has reached its limit. Choose who goes on.</p>
-        <p class="small">A replay with the real menus. The usage limit is simulated.</p>
-      </div>
-    </div>
-  </div>
+<header>
+  <a href="./" class="name"><svg aria-hidden="true" viewBox="5 12 54 41" fill="currentColor"><path d="M5 45Q22 15 59 12Q34 23 27 36Q19 36 5 45Z"/><path opacity=".48" d="M27 36Q34 23 59 12Q48 34 43 53Q38 39 27 36Z"/></svg>agentglide</a>
+  <a href="https://github.com/saurabh-iitrke/agentglide">GitHub</a>
 </header>
-
 <main>
-<section class="inner">
-  <h2>What it is good for</h2>
+  <h1>Claude Code, Codex and Antigravity <span>in one terminal tab</span></h1>
+  <p class="lead">One key switches between them. The next tool knows what you asked for, what is done and what failed.</p>
+  <div class="install">
+    <div class="run"><code>npx agentglide</code><button type="button" data-copy="npx agentglide" hidden>Copy</button></div>
+    <p>Free and open source, for Mac and Linux</p>
+  </div>
 
-  <div class="pair">
-    <div class="words">
-      <h3>Continue when Claude Code hits its usage limit</h3>
-      <p>A menu opens by itself. Choose Codex or Antigravity, and it goes on with the same task. When the limit ends, Claude Code gets the work back, with what has changed since.</p>
-      <p>It also works if you hit the limit without agentglide: <a href="claude-code-usage-limit">all the ways to continue, compared</a>.</p>
-    </div>
-    <figure>
-      <div class="pane record"><div class="sheet"><p>1225-101429-work.md</p><pre><b># Now add discount codes: ten percent off with HELLO10.</b>
-
-<b>## Original request</b>
-Now add discount codes: ten percent off with HELLO10.
-
-<b>## Claude Code's last message</b>
-The codes are ready. Next: the checkout.
-
-<b>## Files edited</b>
-- src/codes.js
-
-<b>## Now</b>
-1. Check the current state of the files. They count more than this record.
-2. Say in two or three lines what is done and what comes next.
-3. Do that next step.</pre></div></div>
-      <figcaption>The next tool reads this record first. It is shortened here, and no model writes it.</figcaption>
+  <section class="demo" aria-label="Terminal demos">
+    <input class="choice" type="radio" name="demo" id="limit" checked>
+    <label class="option" for="limit">Go on at a limit</label>
+    <figure data-scene="limit">
+      <div class="screen" role="img" aria-label="When Claude Code runs low, Codex picks up the work and hands it back." style="--wide:url('scenes/limit72.svg');--narrow:url('scenes/limit68.svg')"></div>
+      <figcaption>
+        <p>When Claude Code runs low, Codex picks up the work and hands it back.</p>
+        <div class="controls"><button type="button" hidden>Play</button><span class="press" aria-hidden="true"></span><span>demo, prepared answers</span></div>
+      </figcaption>
     </figure>
-  </div>
-
-  <div class="pair">
-    <div class="words">
-      <h3>Let another model check the changes</h3>
-      <p>Choose “Check my changes”. GPT in Codex, for example, looks for mistakes in what Claude wrote, while you stay where you are. You bring its answer back to Claude Code, which fixes what is right.</p>
-    </div>
-    <figure>
-      <div class="pane check">
-        <img src="shop-declined.jpg" width="1280" height="565" loading="lazy" alt="The checkout of a sneaker shop says: The payment was declined. Your cart is kept, so you can try again.">
-        <div class="term"><div class="screen"><p class="li small-dot">I found three issues, most serious first:</p><p class="in"><span class="red">1. [P1, when a real payment provider is connected] An uncertain payment result is treated as a confirmed decline.</span></p></div></div>
-      </div>
-      <figcaption>What Codex found in the demo shop: the bank had taken the money, but its answer got lost. The shop said “declined”, and customers would have paid twice.</figcaption>
+    <input class="choice" type="radio" name="demo" id="prompt">
+    <label class="option" for="prompt">Improve a prompt</label>
+    <figure data-scene="prompt">
+      <div class="screen" role="img" aria-label="Codex asks one question and turns your draft into a prompt for Claude Code." style="--wide:url('scenes/prompt72.svg');--narrow:url('scenes/prompt68.svg')"></div>
+      <figcaption>
+        <p>Codex asks one question and turns your draft into a prompt for Claude Code.</p>
+        <div class="controls"><button type="button" hidden>Play</button><span class="press" aria-hidden="true"></span><span>demo, prepared answers</span></div>
+      </figcaption>
     </figure>
-  </div>
-
-  <div class="pair">
-    <div class="words">
-      <h3>Use the right model for each job</h3>
-      <p>Let Claude write the code, Gemini make the pictures and GPT read it all once more. You choose the tool, its model and its effort in one menu.</p>
-    </div>
-    <figure>
-      <div class="pane slide" style="--at: 50%">
-        <div class="shop">
-          <img src="shop-before.jpg" width="1280" height="659" loading="lazy" alt="The sneaker shop as Claude Code built it, with grey boxes for the photos">
-          <img src="shop-photos.jpg" width="1280" height="659" loading="lazy" alt="The same shop with the photos that Gemini made in Antigravity">
-          <input type="range" min="0" max="100" value="50" aria-label="Slide between the shop without and with photos">
-          <span class="key" aria-hidden="true">◂ ▸</span>
-        </div>
-        <div class="term"><div class="card">
-          <p class="title"><b>Model for Antigravity</b><span class="dim">usage left</span></p>
-          <div class="rows">
-            <div class="row plain on"><b>Gemini Neon</b><span class="dim"></span><span>100%</span></div>
-            <div class="row plain"><b>Gemini Carbon</b><span class="dim"></span><span>100%</span></div>
-            <div class="row plain"><b>Gemini Helium</b><span class="dim"></span><span>100%</span></div>
-          </div>
-          <p class="effort"><span>Effort</span><span class="dim">low</span><span class="dim">medium</span><b>high</b><span class="dim">xhigh</span></p>
-        </div></div>
-      </div>
-      <figcaption>Claude Code built the shop and left grey boxes. Gemini filled them with photos.</figcaption>
+    <input class="choice" type="radio" name="demo" id="check">
+    <label class="option" for="check">Check the changes</label>
+    <figure data-scene="check">
+      <div class="screen" role="img" aria-label="Codex checks the changes while you stay in Claude Code." style="--wide:url('scenes/check72.svg');--narrow:url('scenes/check68.svg')"></div>
+      <figcaption>
+        <p>Codex checks the changes while you stay in Claude Code.</p>
+        <div class="controls"><button type="button" hidden>Play</button><span class="press" aria-hidden="true"></span><span>demo, prepared answers</span></div>
+      </figcaption>
     </figure>
-  </div>
-
-  <div class="pair">
-    <div class="words">
-      <h3>Watch a whole session</h3>
-      <p>31 seconds, no sound. Claude Code builds the shop, Gemini makes the photos, GPT finds the bug and Claude Code fixes it, all in one terminal tab.</p>
-    </div>
-    <figure class="film">
-      <video width="1080" height="1350" poster="demo.jpg" preload="none" playsinline muted controls aria-label="Claude Code builds a sneaker shop, a Gemini model in Antigravity makes its photos, GPT in Codex finds an expensive bug, and Claude Code fixes it"><source src="demo.mp4" type="video/mp4"></video>
-      <button class="key play" type="button" hidden>Play</button>
+    <input class="choice" type="radio" name="demo" id="share">
+    <label class="option" for="share">Give small work away</label>
+    <figure data-scene="share">
+      <div class="screen" role="img" aria-label="In Auto mode, Claude Code gives the test to Antigravity and you answer its question here." style="--wide:url('scenes/share72.svg');--narrow:url('scenes/share68.svg')"></div>
+      <figcaption>
+        <p>In Auto mode, Claude Code gives the test to Antigravity and you answer its question here.</p>
+        <div class="controls"><button type="button" hidden>Play</button><span class="press" aria-hidden="true"></span><span>demo, prepared answers</span></div>
+      </figcaption>
     </figure>
-  </div>
-</section>
+    <input class="choice" type="radio" name="demo" id="usage">
+    <label class="option" for="usage">See what it used</label>
+    <figure data-scene="usage">
+      <div class="screen" role="img" aria-label="Open Summary to see what each tool used." style="--wide:url('scenes/usage72.svg');--narrow:url('scenes/usage68.svg')"></div>
+      <figcaption>
+        <p>Open Summary to see what each tool used.</p>
+        <div class="controls"><button type="button" hidden>Play</button><span class="press" aria-hidden="true"></span><span>demo, prepared answers</span></div>
+      </figcaption>
+    </figure>
+  </section>
 
-<section class="inner start">
-  <h2>Start</h2>
-  <ol>
-    <li><div class="run"><code>npx agentglide</code><button class="key" type="button" data-copy="npx agentglide" hidden>Copy</button></div><p>Run it in your project folder. It asks which tool you want to begin with.</p></li>
-    <li><div class="keys"><span class="key">ctrl</span><span class="key wide">space</span></div><p><b>ctrl + space</b> opens the menu: your tools, what they are doing and how much usage is left.</p></li>
-    <li><div class="keys"><span class="key">ctrl</span><span class="key">space</span><span class="key">space</span></div><p><b>ctrl + space + space</b> jumps to your other tool: keep holding ctrl and press space twice.</p></li>
-  </ol>
-  <p class="more">To keep it as a command, use <code>npm install -g agentglide</code>, <code>uv tool install agentglide</code> or <code>pipx install agentglide</code>. The <a href="https://github.com/saurabh-iitrke/agentglide#readme">README</a> has the rest: all commands, what it reads and keeps, and how to build it.</p>
-</section>
+  <section class="pair">
+    <h2>Start</h2>
+    <div>
+      <dl>
+        <dt><code>npx agentglide</code></dt><dd>Run it in your project folder.</dd>
+        <dt><kbd>ctrl + space</kbd></dt><dd>Open the menu.</dd>
+        <dt><kbd>ctrl + space + space</kbd></dt><dd>Jump to your other tool. Keep holding ctrl and press space twice.</dd>
+      </dl>
+      <p class="keep">To keep it as a command, use <code>npm install -g agentglide</code>, <code>uv tool install agentglide</code> or <code>pipx install agentglide</code>.</p>
+    </div>
+  </section>
 
-<section class="inner">
-  <h2>Questions</h2>
-  <div class="asked">
-    <div><h3>Do I need all three tools?</h3><p>No. One is enough to start, and two to move work between them. agentglide does not bring any of them: it runs the ones you have installed.</p></div>
-    <div><h3>Does it get around usage limits?</h3><p>No. Every tool uses your own plan. agentglide shows what is left of each and helps you use the one that still has some.</p></div>
-    <div><h3>Does it use my Claude sign-in in other tools?</h3><p>No. It starts the real Claude Code, Codex and Antigravity, and each one uses its own sign-in. agentglide never reads your login tokens.</p></div>
-    <div><h3>How much does the next tool get?</h3><p>A record, not the whole conversation: your first request and the latest twelve, the last messages, the task list, what failed, the edited files and the state of git. The code itself is in the folder. No model writes the record, so it works when nothing is left.</p></div>
-    <div><h3>Where does my work go?</h3><p>agentglide has no server. The record is a file on your computer. The tool that takes over reads it, so the company behind that tool gets it. Text that looks like a key or password is taken out, but a pattern can miss one, so you can read the record first.</p></div>
-    <div><h3>How is it different from tmux or a session manager?</h3><p>They show many agents side by side, and each one knows only its own work. agentglide is for one piece of work that moves between tools.</p></div>
-    <div><h3>Does it run on Windows?</h3><p>Not yet. If you need it, <a href="https://github.com/saurabh-iitrke/agentglide/issues">say so on GitHub</a>.</p></div>
-  </div>
-</section>
+  <section class="pair">
+    <h2>Questions</h2>
+    <div class="questions">
+      <details>
+        <summary>Do I need all three tools?</summary>
+        <p>No. One is enough to start, and two to move work between them. agentglide runs the tools you have installed.</p>
+      </details>
+      <details>
+        <summary>Does it get around usage limits?</summary>
+        <p>No. Every tool uses your own plan. agentglide shows what is left of each and helps you use the one that still has some.</p>
+      </details>
+      <details>
+        <summary>Does it use my Claude sign-in in other tools?</summary>
+        <p>No. It starts the real Claude Code, Codex and Antigravity, and each one uses its own sign-in. agentglide never reads your login tokens.</p>
+      </details>
+      <details>
+        <summary>How much does the next tool get?</summary>
+        <p>It gets your first request and the latest twelve, the last messages, the task list, what failed, the edited files and the state of git. The code stays in the folder. No model writes this record, so it works even at the limit.</p>
+      </details>
+      <details>
+        <summary>Where does my work go?</summary>
+        <p>agentglide has no server. The record is a file on your computer. The tool that takes over reads it, so the company behind that tool gets it. Text that looks like a key or password is taken out, but a pattern can miss one, so you can read the record first.</p>
+      </details>
+      <details>
+        <summary>How is it different from tmux or a session manager?</summary>
+        <p>They show many agents side by side, and each one knows only its own work. agentglide is for one piece of work that moves between tools.</p>
+      </details>
+      <details>
+        <summary>Does it run on Windows?</summary>
+        <p>Not yet. If you need it, <a href="https://github.com/saurabh-iitrke/agentglide/issues">say so on GitHub</a>.</p>
+      </details>
+    </div>
+  </section>
 </main>
-
-<footer class="end">
-  <div class="inner">
-    <p><a href="https://github.com/saurabh-iitrke/agentglide">GitHub</a> <a href="https://www.npmjs.com/package/agentglide">npm</a> <a href="https://pypi.org/project/agentglide/">PyPI</a> <a href="claude-code-usage-limit">Usage limit reached?</a></p>
-    <p class="small">A personal project by Saurabh Kumar, part of <a href="https://komiclabs.dev">Komic Labs</a>.</p>
-    <p class="small">An independent project, not made or endorsed by Anthropic, Google or OpenAI. Before version 0.3 it was called modelbaton.</p>
-    <p class="small">Visits are counted without cookies.</p>
-  </div>
+<footer>
+  <nav aria-label="Project links">
+    <a href="https://github.com/saurabh-iitrke/agentglide">GitHub</a>
+    <a href="https://www.npmjs.com/package/agentglide">npm</a>
+    <a href="https://pypi.org/project/agentglide/">PyPI</a>
+    <a href="/claude-code-usage-limit">Usage limit reached?</a>
+  </nav>
+  <p>A personal project by Saurabh Kumar, part of <a href="https://komiclabs.dev">Komic Labs</a>.</p>
+  <p>An independent project, not made or endorsed by Anthropic, Google or OpenAI.</p>
+  <p>Visits are counted without cookies.</p>
 </footer>
+<script src="screen.js"></script>
 <script src="site.js"></script>
 <script src="visit.js"></script>
 </body>
